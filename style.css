@@ -151,7 +151,7 @@ table.items td.r, table.items th.r { text-align: right; white-space: nowrap; }
 /* ========== 打印报销单 ========== */
 .print-bar { position: sticky; top: 0; background: #333; padding: 10px; display: flex; gap: 8px; justify-content: center; z-index: 5; }
 .sheet { background: #fff; width: 210mm; min-height: 297mm; margin: 14px auto; padding: 14mm 14mm 12mm; color: #000; font-size: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
-.sheet .zh { color: #333; font-size: 1em; margin-left: .25em; }
+.sheet .zh { color: #333; font-size: 1em; margin-left: .3em; }
 .sheet h1 { text-align: center; font-size: 20px; margin: 0; letter-spacing: 1px; }
 .sheet h1 .zh { display: block; font-size: 17px; margin: 2px 0 0; color: #000; }
 .sheet .co-name { text-align: center; font-size: 14px; font-weight: 700; margin-bottom: 6px; }
@@ -182,3 +182,8 @@ table.items td.r, table.items th.r { text-align: right; white-space: nowrap; }
 }
 
 @media (max-width: 520px) { table.items th .zh { display: block; margin: 0; } }
+
+/* 纯蒙文界面：隐藏所有中文 */
+body.mn-only .zh { display: none !important; }
+.langsw { margin: 0 0 12px; }
+.langsw button { flex: 1 1 100px; }

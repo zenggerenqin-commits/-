@@ -11,12 +11,24 @@ const fmtDT = (d) => d ? new Date(d).toLocaleString('sv-SE', { timeZone: 'Asia/U
 const fmtD = (d) => d ? fmtDT(d).slice(0, 10) : '';
 const ls = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
+// 界面语言：'bi' = 西里尔蒙文 + 中文；'mn' = 纯西里尔蒙文
+const isMN = () => ls.get('lang', 'bi') === 'mn';
+const L = (mn, zh, sep = ' · ') => (isMN() ? mn : mn + sep + zh);
+const tr = (t) => (isMN() ? String(t ?? '').split('\n').map((l) => l.split(' / ')[0]).join('\n') : String(t ?? ''));
+const Z = (zh) => `<span class="zh">${zh}</span>`;
+const applyLang = () => document.body.classList.toggle('mn-only', isMN());
+function setLang(v) { ls.set('lang', v); applyLang(); route(); }
+const langSwitch = () => `<div class="seg small langsw"><button type="button" data-lang="mn" class="${isMN() ? 'on' : ''}">Монгол</button><button type="button" data-lang="bi" class="${isMN() ? '' : 'on'}">Монгол + 中文</button></div>`;
+const bindLang = () => document.querySelectorAll('[data-lang]').forEach((b) => b.onclick = () => setLang(b.dataset.lang));
+applyLang();
+
 async function api(method, url, body) {
   const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
   let data = null;
   try { data = await r.json(); } catch {}
   if (r.status === 401 && !url.includes('/login')) { S.me = null; go('#/login'); throw new Error('401'); }
-  if (!r.ok) { const e = new Error((data && data.error) || ('HTTP ' + r.status)); e.status = r.status; e.data = data; throw e; }
+  if (data && Array.isArray(data.warnings)) data.warnings = data.warnings.map(tr);
+  if (!r.ok) { const e = new Error(tr((data && data.error) || ('HTTP ' + r.status))); e.status = r.status; e.data = data; throw e; }
   return data;
 }
 function toast(msg, ms = 2600) {
@@ -39,7 +51,7 @@ const isViewer = (c = S.company) => myRoles(c).includes('viewer');
 const canSeeAll = (c = S.company) => S.me.is_admin || isViewer(c) || isApprover(c);
 const myCompanies = () => Object.keys(S.meta.companies).filter((c) => S.me.is_admin || myRoles(c).length);
 const catName = (code, c = S.company) => { const x = S.meta.companies[c].categories.find((k) => k.code === code); return x ? T(esc(x.mn), esc(x.zh)) : esc(code); };
-const statusPill = (s) => `<span class="pill ${s}">${S.meta.status[s].mn} · ${S.meta.status[s].zh}</span>`;
+const statusPill = (s) => `<span class="pill ${s}">${L(S.meta.status[s].mn, S.meta.status[s].zh)}</span>`;
 
 function setTheme() {
   const color = S.company ? co().color : '#1f5fa8';
@@ -72,6 +84,7 @@ function showMenu() {
     <button data-m="acct">👤 ${T('Хэрэглэгч солих', '切换账号')}</button>
     <button data-m="pw">🔑 ${T('Нууц үг солих', '修改密码')}</button>
     ${S.me.is_admin ? `<button data-m="admin">⚙ ${T('Хэрэглэгчийн удирдлага', '账号管理')}${S.me.pending_users ? `<span class="badge">${S.me.pending_users}</span>` : ''}</button>` : ''}
+    <button data-m="lang">🌐 ${isMN() ? 'Хэл: Монгол → Монгол + 中文' : T('Хэл: зөвхөн Монгол болгох', '切换为纯蒙文界面')}</button>
     <button data-m="install">📱 ${T('Утсанд суулгах заавар', '安装到手机')}</button>
     <button data-m="out">⎋ ${T('Гарах', '退出登录')}</button>
   </div><p><button class="btn ghost block" data-m="x">${T('Хаах', '关闭')}</button></p>`);
@@ -81,6 +94,7 @@ function showMenu() {
     if (k === 'pw') go('#/password');
     if (k === 'admin') go('#/admin');
     if (k === 'install') showInstall();
+    if (k === 'lang') setLang(isMN() ? 'bi' : 'mn');
     if (k === 'acct' || k === 'out') { await api('POST', '/api/logout'); S.me = null; go('#/login'); }
   });
 }
@@ -99,6 +113,7 @@ function viewLogin() {
   const recent = ls.get('recentUsers', []);
   $app.innerHTML = `<div class="login">
     <div class="logo"><img src="/icon-192.png" alt=""><h1>${T('Зардал нөхөн олговор батлах', '报销审批系统')}</h1></div>
+    ${langSwitch()}
     <div class="card">
       ${recent.length ? `<label class="f">${T('Өмнө нэвтэрсэн', '最近登录的账号')}</label><div class="chips">${recent.map((n) => `<button class="chip" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
       <form id="lf">
@@ -113,6 +128,7 @@ function viewLogin() {
     <p><button class="btn ghost block" data-go="#/register">${T('Шинэ ажилтан? Бүртгүүлэх', '新员工？注册账号')}</button></p>
   </div>`;
   $app.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
+  bindLang();
   $app.querySelectorAll('[data-n]').forEach((b) => b.onclick = () => { document.getElementById('ln').value = b.dataset.n; $app.querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x === b)); document.getElementById('lp').focus(); });
   document.getElementById('lf').onsubmit = async (e) => {
     e.preventDefault();
@@ -137,7 +153,7 @@ function viewRegister() {
     <div class="logo"><img src="/icon-192.png" alt=""><h1>${T('Бүртгүүлэх', '员工注册')}</h1></div>
     <div class="card"><form id="rf">
       <label class="f">${T('Нэр (нэвтрэх нэр)', '姓名（以后用它登录）')}</label>
-      <input type="text" id="rn" required autocapitalize="words" placeholder="Жишээ: Болд · 例：Болд">
+      <input type="text" id="rn" required autocapitalize="words" placeholder="${L('Жишээ: Болд', '例：Болд')}">
       <p class="zh" style="margin:4px 0 0">${T('Ижил нэртэй хүн байвал овгийн үсгийг нэмнэ (Бат.Д)', '如果有同名的人，名字后面加姓的首字母，如 Бат.Д')}</p>
       <label class="f">${T('Компани', '所在公司')}</label>
       <div class="seg">${Object.values(S.meta.companies).map((c) => `<button type="button" data-rc="${c.code}" class="${pref === c.code ? 'on' : ''}">${esc(c.mn)}<span class="zh">${esc(c.zh)}</span></button>`).join('')}</div>
@@ -194,7 +210,7 @@ function viewPassword() {
     try {
       await api('POST', '/api/me/password', { old_password: document.getElementById('p0').value, new_password: p1 });
       S.me.must_change = false;
-      toast('✓ Хадгаллаа / 已保存');
+      toast('✓ ' + L('Хадгаллаа', '已保存'));
       go(S.company ? '#/c/' + S.company : '#/company');
     } catch (er) { document.getElementById('perr').innerHTML = `<div class="alert bad">${esc(er.message)}</div>`; }
   };
@@ -210,12 +226,14 @@ async function viewCompany() {
   try { S.counts = await api('GET', '/api/counts'); } catch {}
   $app.innerHTML = `<div class="login">
     <div class="logo"><img src="/icon-192.png" alt=""><h1>${T('Компани сонгох', '选择公司')}</h1><p>${esc(S.me.name)}</p></div>
+    ${langSwitch()}
     ${list.length ? list.map((c) => { const x = S.meta.companies[c]; const n = (S.counts[c] || {}).todo || 0;
-      return `<button class="co" style="background:${x.color}" data-c="${c}">${esc(x.mn)} ${n ? `<span class="badge">${n}</span>` : ''}<small>${esc(x.zh)}</small></button>`; }).join('')
+      return `<button class="co" style="background:${x.color}" data-c="${c}">${esc(x.mn)} ${n ? `<span class="badge">${n}</span>` : ''}${isMN() ? '' : `<small>${esc(x.zh)}</small>`}</button>`; }).join('')
       : `<div class="alert warn">${T('Танд компани хуваарилаагүй байна. Админд хандана уу.', '您还没有被分配到任何公司，请联系管理员。')}</div>`}
     <p><button class="btn ghost block" id="lo">${T('Хэрэглэгч солих', '切换账号')}</button></p>
   </div>`;
   $app.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => go('#/c/' + b.dataset.c));
+  bindLang();
   document.getElementById('lo').onclick = async () => { await api('POST', '/api/logout'); S.me = null; go('#/login'); };
 }
 
@@ -238,9 +256,9 @@ async function viewList() {
     <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${k === 'todo' && cnt.todo ? `<span class="badge">${cnt.todo}</span>` : ''}${k === 'mine' && cnt.rejected ? `<span class="badge">${cnt.rejected}</span>` : ''}</button>`).join('')}</div>
     ${S.tab === 'sum' ? `<div class="filters"><input type="month" id="sm" class="full" value="${esc(f.month || '')}"></div>` : ''}
     ${S.tab === 'all' ? `<div class="filters">
-      <select id="fs"><option value="">${'Бүх төлөв · 全部状态'}</option>${Object.entries(S.meta.status).map(([k, v]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${v.mn} · ${v.zh}</option>`).join('')}</select>
+      <select id="fs"><option value="">${L('Бүх төлөв', '全部状态')}</option>${Object.entries(S.meta.status).map(([k, v]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${L(v.mn, v.zh)}</option>`).join('')}</select>
       <input type="month" id="fm" value="${esc(f.month || '')}">
-      <input type="search" id="fq" class="full" placeholder="Дугаар, нэр, хураангуй · 单号/姓名/摘要" value="${esc(f.q || '')}">
+      <input type="search" id="fq" class="full" placeholder="${L('Дугаар, нэр, хураангуй', '单号/姓名/摘要')}" value="${esc(f.q || '')}">
       <a class="btn light full" id="fx" href="#">⬇ ${T('Excel татах', '导出 Excel 明细')}</a>
     </div>` : ''}
     <div id="list"><div class="empty">…</div></div>
@@ -283,7 +301,7 @@ async function loadList() {
   el.innerHTML = rows.map((r) => `<a class="claim" href="#/c/${S.company}/claim/${r.id}">
     <div class="l1"><span><b>${esc(r.claim_no)}</b> · ${esc(r.applicant_name)}</span><span class="amt">${money(r.total)}</span></div>
     <div class="sum">${esc(r.first_summary || '')}${r.item_count > 1 ? ` <span class="zh">+${r.item_count - 1}</span>` : ''}</div>
-    <div class="meta">${statusPill(r.status)}<span>${catName(r.category)}</span><span>${fmtD(r.created_at)}</span>${r.has_warning ? '<span style="color:var(--warn)">⚠ данс / 账号提醒</span>' : ''}</div>
+    <div class="meta">${statusPill(r.status)}<span>${catName(r.category)}</span><span>${fmtD(r.created_at)}</span>${r.has_warning ? `<span style="color:var(--warn)">⚠ ${L('данс', '账号提醒')}</span>` : ''}</div>
   </a>`).join('');
 }
 
@@ -295,7 +313,7 @@ async function viewForm(editId) {
   let d = { category: '', items: [blank()], bank: '', account_name: '', account_no: '', note: '' };
   if (editId) {
     const c = await api('GET', '/api/claims/' + editId);
-    if (!c.can_edit) { toast('Засах боломжгүй / 不能修改'); return go(`#/c/${S.company}/claim/${editId}`); }
+    if (!c.can_edit) { toast(L('Засах боломжгүй', '不能修改')); return go(`#/c/${S.company}/claim/${editId}`); }
     d = { category: c.category, items: c.items.map((i) => ({ expense_date: i.expense_date || '', summary: i.summary, amount: Number(i.amount), has_ebarimt: i.has_ebarimt, no_receipt_reason: i.no_receipt_reason || '' })), bank: c.bank, account_name: c.account_name, account_no: c.account_no, note: c.note || '', _last: c };
   }
   const saved = await api('GET', '/api/bank-accounts');
@@ -316,7 +334,7 @@ async function viewForm(editId) {
       ${saved.length ? `<label class="f" style="margin-top:0">${T('Өмнө ашигласан данс — сонгох', '以前用过的账号，点击选择')}</label>
         <div class="chips" id="saved">${saved.map((a, i) => `<button type="button" class="chip" data-i="${i}">${esc(a.account_name)} · ${esc(a.account_no)}<small>${esc(a.bank)}</small></button>`).join('')}</div>` : ''}
       <label class="f">${T('Банк', '银行')}</label>
-      <select id="bank"><option value="">— Сонгох · 请选择 —</option>${S.meta.banks.map((b) => `<option ${d.bank === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
+      <select id="bank"><option value="">— ${L('Сонгох', '请选择')} —</option>${S.meta.banks.map((b) => `<option ${d.bank === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
       <label class="f">${T('Дансны нэр', '收款户名')}</label>
       <input type="text" id="an" value="${esc(d.account_name)}" list="anlist" autocomplete="off">
       <datalist id="anlist">${[...new Set(saved.map((a) => a.account_name))].map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
@@ -337,14 +355,14 @@ async function viewForm(editId) {
     const box = document.getElementById('items');
     box.innerHTML = d.items.map((it, i) => `<div class="item" data-i="${i}">
       <span class="no">#${i + 1}</span>${d.items.length > 1 ? `<button type="button" class="del" data-del="${i}">✕ ${T('Устгах', '删除')}</button>` : ''}
-      <label class="f">${T('Хураангуй', '摘要')}</label><input type="text" data-k="summary" value="${esc(it.summary)}" placeholder="Юунд зарцуулсан · 用途说明">
+      <label class="f">${T('Хураангуй', '摘要')}</label><input type="text" data-k="summary" value="${esc(it.summary)}" placeholder="${L('Юунд зарцуулсан', '用途说明')}">
       <div class="row">
         <div><label class="f">${T('Зардал гарсан огноо', '费用产生日期')}</label><input type="date" data-k="expense_date" max="${today()}" value="${esc(it.expense_date)}"></div>
         <div><label class="f">${T('Дүн (₮)', '金额 (₮)')}</label><input type="number" data-k="amount" inputmode="decimal" min="0" step="0.01" value="${esc(it.amount)}"></div>
       </div>
       <label class="f">${T('И-баримт (ebarimt) байгаа юу?', '是否有 ebarimt 电子发票？')}</label>
       <div class="seg small"><button type="button" data-eb="1" class="${it.has_ebarimt === true ? 'on' : ''}">✓ ${T('Тийм', '有')}</button><button type="button" data-eb="0" class="${it.has_ebarimt === false ? 'on no' : ''}">✕ ${T('Үгүй', '没有')}</button></div>
-      ${it.has_ebarimt === false ? `<label class="f">${T('Баримтгүй шалтгаан', '没有发票的原因')}</label><input type="text" data-k="no_receipt_reason" value="${esc(it.no_receipt_reason)}" placeholder="Жишээ: хувь хүнээс худалдан авсан · 例：从个人处购买">` : ''}
+      ${it.has_ebarimt === false ? `<label class="f">${T('Баримтгүй шалтгаан', '没有发票的原因')}</label><input type="text" data-k="no_receipt_reason" value="${esc(it.no_receipt_reason)}" placeholder="${L('Жишээ: хувь хүнээс худалдан авсан', '例：从个人处购买')}">` : ''}
     </div>`).join('');
     box.querySelectorAll('.item').forEach((el) => {
       const i = +el.dataset.i;
@@ -392,7 +410,7 @@ async function viewForm(editId) {
     try {
       const r = editId ? await api('PUT', '/api/claims/' + editId, body) : await api('POST', '/api/claims', body);
       closeModal();
-      toast('✓ Илгээлээ / 已提交');
+      toast('✓ ' + L('Илгээлээ', '已提交'));
       go(`#/c/${S.company}/claim/${r.id}`);
     } catch (er) {
       btn.disabled = false;
@@ -450,11 +468,11 @@ async function viewClaim(id) {
     </div>
     <div class="card"><h3>${T('Хүлээн авах данс', '收款账户')}</h3>
       <dl class="kv"><dt>${T('Банк', '银行')}</dt><dd>${esc(c.bank)}</dd><dt>${T('Дансны нэр', '户名')}</dt><dd>${esc(c.account_name)}</dd><dt>${T('Дансны дугаар', '账号')}</dt><dd style="font-size:16px;letter-spacing:.5px"><b>${esc(c.account_no)}</b> <button class="chip" id="cp" style="padding:2px 8px">${T('Хуулах', '复制')}</button></dd></dl>
-      ${c.account_warning ? `<div class="alert warn">⚠ ${T('Дансны анхааруулга (хүсэлт гаргагч баталгаажуулсан)', '账号提醒（申请人已确认继续提交）')}\n${esc(c.account_warning)}</div>` : ''}
+      ${c.account_warning ? `<div class="alert warn">⚠ ${T('Дансны анхааруулга (хүсэлт гаргагч баталгаажуулсан)', '账号提醒（申请人已确认继续提交）')}\n${esc(tr(c.account_warning))}</div>` : ''}
     </div>
     <div class="card"><h3>${T('Батлах явц', '审批进度')}</h3>${chainHtml(c)}</div>
     ${c.can_act ? `<div class="card"><h3>${isCashier ? T('Төлбөр хийх', '付款') : T('Шийдвэр', '审批意见')}</h3>
-      <textarea id="cm" placeholder="Тайлбар (буцаах бол заавал) · 意见（退回时必填）"></textarea>
+      <textarea id="cm" placeholder="${L('Тайлбар (буцаах бол заавал)', '意见（退回时必填）')}"></textarea>
       <div class="actions" style="margin-top:10px"><button class="btn bad" id="rj">✕ ${T('Буцаах', '退回')}</button><button class="btn ok" id="ap">✓ ${isCashier ? T('Төлсөн', '确认已付款') : T('Батлах', '同意')}</button></div>
     </div>` : ''}
     <div class="actions" style="margin-bottom:12px">
@@ -468,17 +486,17 @@ async function viewClaim(id) {
   </div>`;
   bindCommon();
   const cp = document.getElementById('cp');
-  if (cp) cp.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(c.account_no).then(() => toast('✓ Хуулсан / 已复制')); };
+  if (cp) cp.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(c.account_no).then(() => toast('✓ ' + L('Хуулсан', '已复制'))); };
   const doAct = async (kind) => {
     const comment = document.getElementById('cm').value.trim();
-    if (kind === 'reject' && !comment) { toast('Буцаах шалтгаанаа бичнэ үү / 请填写退回原因'); document.getElementById('cm').focus(); return; }
-    const label = kind === 'reject' ? 'Буцаах уу? / 确定退回？' : (isCashier ? `Төлсөн гэж баталгаажуулах уу? ${money(c.total)} / 确认已付款 ${money(c.total)}？` : 'Батлах уу? / 确定同意？');
+    if (kind === 'reject' && !comment) { toast(L('Буцаах шалтгаанаа бичнэ үү', '请填写退回原因')); document.getElementById('cm').focus(); return; }
+    const label = kind === 'reject' ? L('Буцаах уу?', '确定退回？', ' / ') : (isCashier ? L(`Төлсөн гэж баталгаажуулах уу? ${money(c.total)}`, `确认已付款 ${money(c.total)}？`, ' / ') : L('Батлах уу?', '确定同意？', ' / '));
     if (!confirm(label)) return;
     try { await api('POST', `/api/claims/${c.id}/${kind}`, { comment }); toast('✓'); viewClaim(id); } catch (er) { toast(er.message, 4000); }
   };
   if (c.can_act) { document.getElementById('ap').onclick = () => doAct('approve'); document.getElementById('rj').onclick = () => doAct('reject'); }
   const cx = document.getElementById('cx');
-  if (cx) cx.onclick = async () => { if (!confirm('Цуцлах уу? / 确定撤销？')) return; await api('POST', `/api/claims/${c.id}/cancel`); toast('✓'); viewClaim(id); };
+  if (cx) cx.onclick = async () => { if (!confirm(L('Цуцлах уу?', '确定撤销？', ' / '))) return; await api('POST', `/api/claims/${c.id}/cancel`); toast('✓'); viewClaim(id); };
 }
 
 // ================== 打印报销单（中蒙对照） ==================
@@ -489,39 +507,39 @@ async function viewPrint(id) {
   const st = S.meta.status[c.status];
   const stampFor = (s) => {
     const dn = s.done;
-    if (!dn) return c.status === s.status ? `<span>Хүлээгдэж байна<br>待审批</span>` : '—';
-    if (dn.action === 'rejected') return `<span class="stamp rej">REJECTED</span><br>Буцаасан 退回`;
-    return dn.action === 'paid' ? `<span class="stamp">PAID</span><br>Төлсөн 已付款` : `<span class="stamp">APPROVED</span><br>Баталсан 已批准`;
+    if (!dn) return c.status === s.status ? `<span>Хүлээгдэж байна<br><span class="zh">待审批</span></span>` : '—';
+    if (dn.action === 'rejected') return `<span class="stamp rej">REJECTED</span><br>Буцаасан<span class="zh">退回</span>`;
+    return dn.action === 'paid' ? `<span class="stamp">PAID</span><br>Төлсөн<span class="zh">已付款</span>` : `<span class="stamp">APPROVED</span><br>Баталсан<span class="zh">已批准</span>`;
   };
-  $app.innerHTML = `<div class="print-bar"><button class="btn ghost" data-go="#/c/${c.company}/claim/${c.id}">‹ ${T('Буцах', '返回')}</button><button class="btn" id="pr">🖨 ${T('Хэвлэх / PDF хадгалах', '打印 / 存为 PDF')}</button></div>
+  $app.innerHTML = `<div class="print-bar"><button class="btn ghost" data-go="#/c/${c.company}/claim/${c.id}">‹ ${T('Буцах', '<span class="zh">返回</span>')}</button><button class="btn" id="pr">🖨 ${T('Хэвлэх / PDF хадгалах', '<span class="zh">打印</span> /<span class="zh">存为</span> PDF')}</button></div>
   <div class="sheet">
     <div class="co-name">${esc(comp.mn)}</div>
     <h1>ЗАРДАЛ НӨХӨН ОЛГОХ ХУУДАС<span class="zh">费 用 报 销 单</span></h1>
-    <div class="hdr"><span>Дугаар 单号: <b>${esc(c.claim_no)}</b></span><span>Хүсэлт гаргасан 申请日期: <b>${fmtD(c.created_at)}</b></span><span>Төлөв 状态: <b>${st.mn} ${st.zh}</b></span></div>
+    <div class="hdr"><span>Дугаар<span class="zh">单号</span>: <b>${esc(c.claim_no)}</b></span><span>Хүсэлт гаргасан<span class="zh">申请日期</span>: <b>${fmtD(c.created_at)}</b></span><span>Төлөв<span class="zh">状态</span>: <b>${st.mn} ${Z(st.zh)}</b></span></div>
     <table>
-      <tr><td class="lbl">Хүсэлт гаргагч 申请人</td><td><b>${esc(c.applicant_name)}</b></td><td class="lbl">Зардлын ангилал 费用归属</td><td><b>${esc(cat.mn)} ${esc(cat.zh)}</b></td></tr>
+      <tr><td class="lbl">Хүсэлт гаргагч<span class="zh">申请人</span></td><td><b>${esc(c.applicant_name)}</b></td><td class="lbl">Зардлын ангилал<span class="zh">费用归属</span></td><td><b>${esc(cat.mn)} ${Z(esc(cat.zh))}</b></td></tr>
     </table>
-    <div class="sec">Зардлын задаргаа 费用明细</div>
+    <div class="sec">Зардлын задаргаа<span class="zh">费用明细</span></div>
     <table>
-      <tr><th style="width:5%">№</th><th style="width:13%">Зардлын огноо<br>费用日期</th><th>Хураангуй 摘要</th><th style="width:11%">И-баримт<br>ebarimt</th><th style="width:20%">Баримтгүй шалтгаан<br>无发票原因</th><th style="width:15%">Дүн 金额 (₮)</th></tr>
-      ${c.items.map((i) => `<tr><td class="c">${i.seq}</td><td class="c">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}</td><td class="c">${i.has_ebarimt ? 'Тийм 有' : 'Үгүй 无'}</td><td>${esc(i.no_receipt_reason || '')}</td><td class="r">${Number(i.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}</td></tr>`).join('')}
-      <tr class="tot"><td colspan="5" class="r">Нийт дүн 合计</td><td class="r">${money(c.total)}</td></tr>
+      <tr><th style="width:5%">№</th><th style="width:13%">Зардлын огноо<br><span class="zh">费用日期</span></th><th>Хураангуй<span class="zh">摘要</span></th><th style="width:11%">И-баримт<br>ebarimt</th><th style="width:20%">Баримтгүй шалтгаан<br><span class="zh">无发票原因</span></th><th style="width:15%">Дүн<span class="zh">金额</span> (₮)</th></tr>
+      ${c.items.map((i) => `<tr><td class="c">${i.seq}</td><td class="c">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}</td><td class="c">${i.has_ebarimt ? 'Тийм<span class="zh">有</span>' : 'Үгүй<span class="zh">无</span>'}</td><td>${esc(i.no_receipt_reason || '')}</td><td class="r">${Number(i.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}</td></tr>`).join('')}
+      <tr class="tot"><td colspan="5" class="r">Нийт дүн<span class="zh">合计</span></td><td class="r">${money(c.total)}</td></tr>
     </table>
-    ${c.note ? `<div style="margin-top:5px">Тайлбар 备注: ${esc(c.note)}</div>` : ''}
-    <div class="sec">Хүлээн авах данс 收款账户</div>
+    ${c.note ? `<div style="margin-top:5px">Тайлбар<span class="zh">备注</span>: ${esc(c.note)}</div>` : ''}
+    <div class="sec">Хүлээн авах данс<span class="zh">收款账户</span></div>
     <table>
-      <tr><td class="lbl">Банк 银行</td><td>${esc(c.bank)}</td></tr>
-      <tr><td class="lbl">Дансны нэр 户名</td><td>${esc(c.account_name)}</td></tr>
-      <tr><td class="lbl">Дансны дугаар 账号</td><td><b>${esc(c.account_no)}</b></td></tr>
+      <tr><td class="lbl">Банк<span class="zh">银行</span></td><td>${esc(c.bank)}</td></tr>
+      <tr><td class="lbl">Дансны нэр<span class="zh">户名</span></td><td>${esc(c.account_name)}</td></tr>
+      <tr><td class="lbl">Дансны дугаар<span class="zh">账号</span></td><td><b>${esc(c.account_no)}</b></td></tr>
     </table>
-    ${c.account_warning ? `<div class="warnbox">⚠ Дансны анхааруулга 账号提醒:\n${esc(c.account_warning)}</div>` : ''}
-    <div class="sec">Батлалт 审批</div>
+    ${c.account_warning ? `<div class="warnbox">⚠ Дансны анхааруулга<span class="zh">账号提醒</span>:\n${esc(tr(c.account_warning))}</div>` : ''}
+    <div class="sec">Батлалт<span class="zh">审批</span></div>
     <table>
-      <tr><th style="width:24%">Албан тушаал 岗位</th><th style="width:17%">Нэр 姓名</th><th style="width:19%">Төлөв 状态</th><th style="width:16%">Огноо 时间</th><th>Гарын үсэг 签字</th></tr>
-      <tr><td>Хүсэлт гаргагч 申请人</td><td>${esc(c.applicant_name)}</td><td class="c">Илгээсэн 已提交</td><td class="c">${fmtDT(c.created_at)}</td><td class="sig"></td></tr>
-      ${c.chain.map((s) => `<tr><td>${s.mn} ${s.zh}</td><td>${s.done ? esc(s.done.user_name) : ''}</td><td class="c">${stampFor(s)}</td><td class="c">${s.done ? fmtDT(s.done.created_at) : ''}</td><td class="sig">${s.done && s.done.comment ? `<small>${esc(s.done.comment)}</small>` : ''}</td></tr>`).join('')}
+      <tr><th style="width:24%">Албан тушаал<span class="zh">岗位</span></th><th style="width:17%">Нэр<span class="zh">姓名</span></th><th style="width:19%">Төлөв<span class="zh">状态</span></th><th style="width:16%">Огноо<span class="zh">时间</span></th><th>Гарын үсэг<span class="zh">签字</span></th></tr>
+      <tr><td>Хүсэлт гаргагч<span class="zh">申请人</span></td><td>${esc(c.applicant_name)}</td><td class="c">Илгээсэн<span class="zh">已提交</span></td><td class="c">${fmtDT(c.created_at)}</td><td class="sig"></td></tr>
+      ${c.chain.map((s) => `<tr><td>${s.mn} ${Z(s.zh)}</td><td>${s.done ? esc(s.done.user_name) : ''}</td><td class="c">${stampFor(s)}</td><td class="c">${s.done ? fmtDT(s.done.created_at) : ''}</td><td class="sig">${s.done && s.done.comment ? `<small>${esc(s.done.comment)}</small>` : ''}</td></tr>`).join('')}
     </table>
-    <div class="foot"><span>Хэвлэсэн 打印时间: ${fmtDT(new Date())}</span><span>${esc(c.claim_no)}</span></div>
+    <div class="foot"><span>Хэвлэсэн<span class="zh">打印时间</span>: ${fmtDT(new Date())}</span><span>${esc(c.claim_no)}</span></div>
   </div>`;
   $app.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
   document.getElementById('pr').onclick = () => window.print();
@@ -535,7 +553,7 @@ async function viewAdmin() {
   const users = await api('GET', '/api/users');
   S.me.pending_users = users.filter((u) => u.pending).length;
   const pend = users.filter((u) => u.pending);
-  const roleTxt = (u) => Object.entries(u.roles).map(([c, rs]) => `${c}: ${rs.map((r) => S.meta.roles[r].zh).join('、')}`).join(' | ') || '—';
+  const roleTxt = (u) => Object.entries(u.roles).map(([c, rs]) => `${c}: ${rs.map((r) => (isMN() ? S.meta.roles[r].mn : S.meta.roles[r].zh)).join(', ')}`).join(' | ') || '—';
   $app.innerHTML = `${topBar('#/c/' + S.company)}<div class="wrap">
     ${pend.length ? `<div class="card" style="border:2px solid var(--warn)"><h3>${T('Зөвшөөрөл хүлээж буй бүртгэл', '待批准的注册')} (${pend.length})</h3>
       ${pend.map((u) => `<div class="urow" style="flex-wrap:wrap"><div><b>${esc(u.name)}</b><div class="roles">${esc(roleTxt(u))} · ${fmtDT(u.created_at)}</div></div>
@@ -543,14 +561,14 @@ async function viewAdmin() {
     </div>` : ''}
     <div class="card"><h3>${T('Хэрэглэгчид', '账号管理')}</h3>
       <p><button class="btn block" id="nu">＋ ${T('Шинэ хэрэглэгч', '新建员工账号')}</button></p>
-      ${users.filter((u) => !u.pending).map((u) => `<div class="urow"><div><b>${esc(u.name)}</b> ${u.is_admin ? '<span class="pill">Admin</span>' : ''} ${!u.active ? '<span class="pill cancelled">Идэвхгүй 停用</span>' : ''}<div class="roles">${esc(roleTxt(u))}</div></div><button class="btn ghost" data-u="${u.id}">${T('Засах', '编辑')}</button></div>`).join('')}
+      ${users.filter((u) => !u.pending).map((u) => `<div class="urow"><div><b>${esc(u.name)}</b> ${u.is_admin ? '<span class="pill">Admin</span>' : ''} ${!u.active ? `<span class="pill cancelled">${T('Идэвхгүй', '停用')}</span>` : ''}<div class="roles">${esc(roleTxt(u))}</div></div><button class="btn ghost" data-u="${u.id}">${T('Засах', '编辑')}</button></div>`).join('')}
     </div>
     <div class="alert info">${T('Ажилтан: хүсэлт гаргах. Батлагч нар тухайн компанийн бүх хүсэлтийг харна.', '员工：只能提交和查看自己的报销；审批人（财务经理/执行经理/会计/出纳）可以看到该公司全部报销单。')}</div>
   </div>`;
   bindCommon();
   document.getElementById('nu').onclick = () => userForm(null);
-  $app.querySelectorAll('[data-apr]').forEach((b) => b.onclick = async () => { await api('POST', `/api/users/${b.dataset.apr}/approve`); toast('✓ Зөвшөөрлөө / 已批准'); viewAdmin(); });
-  $app.querySelectorAll('[data-rej]').forEach((b) => b.onclick = async () => { if (!confirm('Татгалзах уу? / 确定拒绝并删除这个注册？')) return; await api('POST', `/api/users/${b.dataset.rej}/reject`); toast('✓'); viewAdmin(); });
+  $app.querySelectorAll('[data-apr]').forEach((b) => b.onclick = async () => { await api('POST', `/api/users/${b.dataset.apr}/approve`); toast('✓ ' + L('Зөвшөөрлөө', '已批准')); viewAdmin(); });
+  $app.querySelectorAll('[data-rej]').forEach((b) => b.onclick = async () => { if (!confirm(L('Татгалзах уу?', '确定拒绝并删除这个注册？', ' / '))) return; await api('POST', `/api/users/${b.dataset.rej}/reject`); toast('✓'); viewAdmin(); });
   $app.querySelectorAll('[data-u]').forEach((b) => b.onclick = () => userForm(users.find((u) => u.id === +b.dataset.u)));
 }
 function userForm(u) {
@@ -574,7 +592,7 @@ function userForm(u) {
     if (!isNew) body.active = document.getElementById('uact').checked;
     try {
       if (isNew) await api('POST', '/api/users', body); else await api('PUT', '/api/users/' + u.id, body);
-      closeModal(); toast('✓ Хадгаллаа / 已保存');
+      closeModal(); toast('✓ ' + L('Хадгаллаа', '已保存'));
       if (!isNew && u.id === S.me.id) S.me = await api('GET', '/api/me');
       viewAdmin();
     } catch (er) { document.getElementById('uerr').innerHTML = `<div class="alert bad">${esc(er.message)}</div>`; }
