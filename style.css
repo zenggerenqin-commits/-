@@ -95,6 +95,7 @@ textarea { min-height: 60px; resize: vertical; }
 .pill { display: inline-block; border-radius: 12px; padding: 2px 9px; font-size: 12px; font-weight: 600; background: var(--c-soft); color: var(--c); }
 .pill.paid { background: var(--ok-soft); color: var(--ok); }
 .pill.rejected { background: var(--bad-soft); color: var(--bad); }
+.pill.withdrawn { background: var(--warn-soft); color: var(--warn); }
 .pill.cancelled { background: #eee; color: #777; }
 .pill.pending_cashier { background: var(--warn-soft); color: var(--warn); }
 .empty { text-align: center; color: var(--muted); padding: 40px 0; }

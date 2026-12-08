@@ -360,7 +360,9 @@ async function viewForm(editId) {
   if (cats.length === 1 && !d.category) d.category = cats[0].code;
 
   $app.innerHTML = `${topBar('#/c/' + S.company)}<div class="wrap">
-    ${editId ? (() => { const rj = d._last.history.filter((h) => h.action === 'rejected').pop(); return rj ? `<div class="alert bad">${T('Буцаасан', '退回')}: <b>${esc(rj.user_name)}</b> — ${esc(rj.comment || '')}</div>` : ''; })() : ''}
+    ${editId ? (() => { const rj = d._last.history.filter((h) => h.action === 'rejected' || h.action === 'withdrawn').pop(); if (!rj) return '';
+      const who = rj.action === 'withdrawn' ? T('Та буцаан татсан', '您已撤回') : `${T('Буцаасан', '退回')}: <b>${esc(rj.user_name)}</b>`;
+      return `<div class="alert ${rj.action === 'withdrawn' ? 'warn' : 'bad'}">${who}${rj.comment ? ' — ' + esc(rj.comment) : ''}<br><small>${T('Дахин илгээхэд эхнээс нь дахин батлагдана.', '重新提交后要从财务经理开始重新审批。')}</small></div>`; })() : ''}
     <div class="card"><h3>1. ${T('Зардлын ангилал', '费用归属')}</h3>
       <div class="seg" id="cats">${cats.map((c) => `<button type="button" data-cat="${c.code}" class="${d.category === c.code ? 'on' : ''}">${esc(c.mn)}<span class="zh">${esc(c.zh)}</span></button>`).join('')}</div>
     </div>
@@ -507,7 +509,7 @@ async function viewClaim(id) {
   const curStep = S.meta.steps.find((s) => s.status === c.status);
   const isCashier = curStep && curStep.step === 4;
   const allPh = c.items.flatMap((i) => i.photos || []);
-  const actMap = { submitted: ['Илгээсэн', '提交'], resubmitted: ['Дахин илгээсэн', '重新提交'], approved: ['Баталсан', '审批通过'], rejected: ['Буцаасан', '退回'], paid: ['Төлсөн', '已付款'], cancelled: ['Цуцалсан', '撤销'] };
+  const actMap = { submitted: ['Илгээсэн', '提交'], resubmitted: ['Дахин илгээсэн', '重新提交'], approved: ['Баталсан', '审批通过'], rejected: ['Буцаасан', '退回'], paid: ['Төлсөн', '已付款'], cancelled: ['Цуцалсан', '作废'], withdrawn: ['Буцаан татсан', '撤回'] };
   $app.innerHTML = `${topBar('#/c/' + S.company)}<div class="wrap">
     <div class="card">
       <div class="l1" style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b style="font-size:17px">${esc(c.claim_no)}</b>${statusPill(c.status)}</div>
@@ -536,7 +538,8 @@ async function viewClaim(id) {
     <div class="actions" style="margin-bottom:12px">
       ${c.can_edit ? `<button class="btn" data-go="#/c/${S.company}/edit/${c.id}">✎ ${T('Засаад дахин илгээх', '修改并重新提交')}</button>` : ''}
       <button class="btn light" data-go="#/c/${S.company}/print/${c.id}">🖨 ${T('Хэвлэх хуудас', '打印报销单')}</button>
-      ${c.can_cancel ? `<button class="btn ghost" id="cx">${T('Цуцлах', '撤销申请')}</button>` : ''}
+      ${c.can_withdraw ? `<button class="btn ghost" id="wd" style="color:var(--warn);border-color:var(--warn)">↩ ${T('Буцаан татах', '撤回申请')}</button>` : ''}
+      ${c.can_cancel ? `<button class="btn ghost" id="cx">${T('Бүр мөсөн цуцлах', '作废申请')}</button>` : ''}
     </div>
     <div class="card hist"><h3 style="color:var(--text)">${T('Түүх', '操作记录')}</h3>
       ${c.history.map((h) => `<div>${fmtDT(h.created_at)} · <b>${esc(h.user_name)}</b> · ${T(...(actMap[h.action] || [h.action, h.action]))}${h.comment ? ' — ' + esc(h.comment) : ''}</div>`).join('')}
@@ -554,8 +557,20 @@ async function viewClaim(id) {
     try { await api('POST', `/api/claims/${c.id}/${kind}`, { comment }); toast('✓'); viewClaim(id); } catch (er) { toast(er.message, 4000); }
   };
   if (c.can_act) { document.getElementById('ap').onclick = () => doAct('approve'); document.getElementById('rj').onclick = () => doAct('reject'); }
+  const wd = document.getElementById('wd');
+  if (wd) wd.onclick = () => {
+    modal(`<h3>↩ ${T('Хүсэлтээ буцаан татах уу?', '确定撤回这张申请吗？')}</h3>
+      <div class="alert info">${T('Буцаан татсны дараа засаад дахин илгээнэ. Дахин илгээхэд Санхүүгийн менежерээс эхлэн шинээр батлагдана.', '撤回后可以修改再提交。重新提交后要从财务经理开始，重新走一遍审批。')}</div>
+      <label class="f">${T('Шалтгаан', '撤回原因')} <span class="zh">${T('заавал биш', '选填')}</span></label><textarea id="wdc"></textarea>
+      <div class="actions" style="margin-top:12px"><button class="btn ghost" id="wdn">${T('Болих', '取消')}</button><button class="btn bad" id="wdy">${T('Буцаан татах', '确认撤回')}</button></div>`);
+    document.getElementById('wdn').onclick = closeModal;
+    document.getElementById('wdy').onclick = async () => {
+      try { await api('POST', `/api/claims/${c.id}/withdraw`, { comment: document.getElementById('wdc').value }); closeModal(); toast('✓ ' + L('Буцаан татлаа', '已撤回')); viewClaim(id); }
+      catch (er) { closeModal(); toast(er.message, 4000); viewClaim(id); }
+    };
+  };
   const cx = document.getElementById('cx');
-  if (cx) cx.onclick = async () => { if (!confirm(L('Цуцлах уу?', '确定撤销？', ' / '))) return; await api('POST', `/api/claims/${c.id}/cancel`); toast('✓'); viewClaim(id); };
+  if (cx) cx.onclick = async () => { if (!confirm(L('Бүр мөсөн цуцлах уу? Дахин сэргээх боломжгүй.', '确定作废？作废后不能恢复。', ' / '))) return; await api('POST', `/api/claims/${c.id}/cancel`); toast('✓'); viewClaim(id); };
 }
 
 // ================== 打印报销单（中蒙对照） ==================

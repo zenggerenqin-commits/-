@@ -260,7 +260,7 @@ app.put('/api/claims/:id', auth, wrap(async (req, res) => {
   const claim = await getClaim(req.params.id);
   if (!claim) return err(res, 404, 'Олдсонгүй', '找不到');
   if (claim.applicant_id !== req.user.id) return err(res, 403, 'Зөвхөн өөрийн хүсэлтийг засна', '只能修改自己的申请');
-  if (claim.status !== 'rejected') return err(res, 400, 'Зөвхөн буцаагдсан хүсэлтийг засаж болно', '只有被退回的申请才能修改');
+  if (!['rejected', 'withdrawn'].includes(claim.status)) return err(res, 400, 'Зөвхөн буцаагдсан эсвэл буцаан татсан хүсэлтийг засна', '只有被退回或已撤回的申请才能修改');
   const b = req.body;
   const v = validateClaim(b, claim.company);
   if (v) return res.status(400).json({ error: v });
@@ -329,7 +329,7 @@ app.get('/api/counts', auth, wrap(async (req, res) => {
     if (!canAccess(req.user, company)) continue;
     const sts = STEPS.filter((s) => hasRole(req.user, company, s.role)).map((s) => s.status);
     const todo = sts.length ? (await pool.query('SELECT COUNT(*)::int n FROM claims WHERE company=$1 AND status=ANY($2)', [company, sts])).rows[0].n : 0;
-    const rej = (await pool.query("SELECT COUNT(*)::int n FROM claims WHERE company=$1 AND applicant_id=$2 AND status='rejected'", [company, req.user.id])).rows[0].n;
+    const rej = (await pool.query("SELECT COUNT(*)::int n FROM claims WHERE company=$1 AND applicant_id=$2 AND status IN ('rejected','withdrawn')", [company, req.user.id])).rows[0].n;
     out[company] = { todo, rejected: rej };
   }
   res.json(out);
@@ -342,8 +342,10 @@ app.get('/api/claims/:id', auth, wrap(async (req, res) => {
     return err(res, 403, 'Эрхгүй', '无权限');
   const cur = STEPS.find((s) => s.status === claim.status);
   claim.can_act = !!cur && hasRole(req.user, claim.company, cur.role);
-  claim.can_edit = claim.applicant_id === req.user.id && claim.status === 'rejected';
-  claim.can_cancel = claim.applicant_id === req.user.id && (claim.status === 'rejected' || (claim.status === 'pending_finance'));
+  const mine = claim.applicant_id === req.user.id;
+  claim.can_edit = mine && ['rejected', 'withdrawn'].includes(claim.status);
+  claim.can_withdraw = mine && claim.status.startsWith('pending_');
+  claim.can_cancel = mine && ['rejected', 'withdrawn'].includes(claim.status);
   res.json(claim);
 }));
 
@@ -381,10 +383,26 @@ async function act(req, res, kind) {
 }
 app.post('/api/claims/:id/approve', auth, wrap((req, res) => act(req, res, 'approve')));
 app.post('/api/claims/:id/reject', auth, wrap((req, res) => act(req, res, 'reject')));
+// 申请人撤回：审批中任何一步都可以撤回，撤回后修改再提交，从财务经理开始重新审批
+app.post('/api/claims/:id/withdraw', auth, wrap(async (req, res) => {
+  const comment = String(req.body.comment || '').trim() || null;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const r = await client.query('SELECT applicant_id, status FROM claims WHERE id=$1 FOR UPDATE', [req.params.id]);
+    const c = r.rows[0];
+    if (!c || c.applicant_id !== req.user.id) { await client.query('ROLLBACK'); return err(res, 403, 'Зөвхөн өөрийн хүсэлтийг буцаан татна', '只能撤回自己的申请'); }
+    if (!c.status.startsWith('pending_')) { await client.query('ROLLBACK'); return err(res, 400, 'Энэ хүсэлтийг буцаан татах боломжгүй (төлөгдсөн эсвэл дууссан)', '该申请已付款或已结束，不能撤回'); }
+    await client.query("UPDATE claims SET status='withdrawn', updated_at=NOW() WHERE id=$1", [req.params.id]);
+    await client.query("INSERT INTO approvals (claim_id, step, action, user_id, user_name, comment) VALUES ($1,NULL,'withdrawn',$2,$3,$4)", [req.params.id, req.user.id, req.user.name, comment]);
+    await client.query('COMMIT');
+    res.json({ ok: true });
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+}));
 app.post('/api/claims/:id/cancel', auth, wrap(async (req, res) => {
   const claim = await getClaim(req.params.id);
   if (!claim || claim.applicant_id !== req.user.id) return err(res, 403, 'Эрхгүй', '无权限');
-  if (!(claim.status === 'rejected' || claim.status === 'pending_finance')) return err(res, 400, 'Батлагдаж эхэлсэн тул цуцлах боломжгүй', '已开始审批，不能撤销');
+  if (!['rejected', 'withdrawn'].includes(claim.status)) return err(res, 400, 'Эхлээд буцаан татна уу', '请先撤回申请，再作废');
   await pool.query("UPDATE claims SET status='cancelled', updated_at=NOW() WHERE id=$1", [claim.id]);
   await pool.query("INSERT INTO approvals (claim_id, step, action, user_id, user_name) VALUES ($1,NULL,'cancelled',$2,$3)", [claim.id, req.user.id, req.user.name]);
   res.json({ ok: true });
