@@ -90,6 +90,20 @@ async function init() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS pending BOOLEAN NOT NULL DEFAULT FALSE');
   // 新增：每笔费用的产生日期
   await pool.query('ALTER TABLE claim_items ADD COLUMN IF NOT EXISTS expense_date DATE');
+  // 新增：每笔费用的照片（存在数据库里，不需要另外的存储）
+  await pool.query(`CREATE TABLE IF NOT EXISTS photos (
+    id SERIAL PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    claim_id INT REFERENCES claims(id) ON DELETE CASCADE,
+    item_seq INT,
+    mime TEXT NOT NULL,
+    size INT NOT NULL,
+    data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS photos_claim ON photos (claim_id)');
+  // 清理上传了但没有提交的照片（超过 2 天）
+  await pool.query("DELETE FROM photos WHERE claim_id IS NULL AND created_at < NOW() - INTERVAL '2 days'");
   const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM users');
   if (rows[0].n === 0) {
     const initPw = process.env.INIT_PASSWORD || '123456';

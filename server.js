@@ -165,13 +165,17 @@ function validateClaim(b, company) {
     const amt = Number(it.amount);
     if (!(amt > 0)) return `${n}-р мөр: дүн буруу / 第 ${n} 行：金额不正确`;
     if (typeof it.has_ebarimt !== 'boolean') return `${n}-р мөр: И-баримт байгаа эсэхийг сонгоно уу / 第 ${n} 行：请选择是否有 ebarimt`;
+    if (it.photo_ids != null && (!Array.isArray(it.photo_ids) || it.photo_ids.length > 10 || !it.photo_ids.every((x) => Number.isInteger(x))))
+      return `${n}-р мөр: зураг 10-аас ихгүй / 第 ${n} 行：照片最多 10 张`;
     if (!it.has_ebarimt && !String(it.no_receipt_reason || '').trim()) return `${n}-р мөр: баримтгүй шалтгаанаа бичнэ үү / 第 ${n} 行：没有发票请说明原因`;
   }
   return null;
 }
 
-async function saveItems(client, claimId, items) {
+async function saveItems(client, claimId, items, userId) {
   await client.query('DELETE FROM claim_items WHERE claim_id=$1', [claimId]);
+  // 先把这张单原来的照片解除关联，再按本次提交重新关联（没再用到的照片会被自动清理）
+  await client.query('UPDATE photos SET claim_id=NULL, item_seq=NULL, created_at=NOW() WHERE claim_id=$1', [claimId]);
   let total = 0;
   for (const [i, it] of items.entries()) {
     const amt = Math.round(Number(it.amount) * 100) / 100;
@@ -180,6 +184,8 @@ async function saveItems(client, claimId, items) {
       'INSERT INTO claim_items (claim_id, seq, summary, amount, has_ebarimt, no_receipt_reason, expense_date) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       [claimId, i + 1, String(it.summary).trim(), amt, it.has_ebarimt, it.has_ebarimt ? null : String(it.no_receipt_reason).trim(), it.expense_date]
     );
+    if (Array.isArray(it.photo_ids) && it.photo_ids.length)
+      await client.query('UPDATE photos SET claim_id=$1, item_seq=$2 WHERE id = ANY($3) AND user_id=$4 AND claim_id IS NULL', [claimId, i + 1, it.photo_ids, userId]);
   }
   await client.query('UPDATE claims SET total=$1 WHERE id=$2', [Math.round(total * 100) / 100, claimId]);
 }
@@ -196,6 +202,8 @@ async function getClaim(id) {
   const c = await pool.query('SELECT * FROM claims WHERE id=$1', [id]);
   if (!c.rows[0]) return null;
   const items = await pool.query("SELECT seq, summary, amount, has_ebarimt, no_receipt_reason, to_char(expense_date,'YYYY-MM-DD') AS expense_date FROM claim_items WHERE claim_id=$1 ORDER BY seq", [id]);
+  const ph = await pool.query('SELECT id, item_seq FROM photos WHERE claim_id=$1 ORDER BY id', [id]);
+  for (const it of items.rows) it.photos = ph.rows.filter((p) => p.item_seq === it.seq).map((p) => p.id);
   const hist = await pool.query('SELECT step, action, user_name, comment, created_at FROM approvals WHERE claim_id=$1 ORDER BY id', [id]);
   // 当前这一轮（最后一次提交之后）的审批记录
   let start = 0;
@@ -234,7 +242,7 @@ app.post('/api/claims', auth, wrap(async (req, res) => {
       [company, claimNo, req.user.id, req.user.name, b.category, b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null]
     );
     const id = ins.rows[0].id;
-    await saveItems(client, id, b.items);
+    await saveItems(client, id, b.items, req.user.id);
     await client.query("INSERT INTO approvals (claim_id, step, action, user_id, user_name) VALUES ($1,0,'submitted',$2,$3)", [id, req.user.id, req.user.name]);
     await rememberAccount(client, req.user.id, b.bank, name, no);
     await client.query('COMMIT');
@@ -268,7 +276,7 @@ app.put('/api/claims/:id', auth, wrap(async (req, res) => {
        status='pending_finance', step=1, updated_at=NOW() WHERE id=$7`,
       [b.category, b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null, claim.id]
     );
-    await saveItems(client, claim.id, b.items);
+    await saveItems(client, claim.id, b.items, req.user.id);
     await client.query("INSERT INTO approvals (claim_id, step, action, user_id, user_name) VALUES ($1,0,'resubmitted',$2,$3)", [claim.id, req.user.id, req.user.name]);
     await rememberAccount(client, req.user.id, b.bank, name, no);
     await client.query('COMMIT');
@@ -307,7 +315,8 @@ app.get('/api/claims', auth, wrap(async (req, res) => {
   const r = await pool.query(
     `SELECT id, claim_no, applicant_name, category, total, status, step, created_at, paid_at, account_warning IS NOT NULL AS has_warning,
       (SELECT summary FROM claim_items i WHERE i.claim_id=claims.id ORDER BY seq LIMIT 1) AS first_summary,
-      (SELECT COUNT(*)::int FROM claim_items i WHERE i.claim_id=claims.id) AS item_count
+      (SELECT COUNT(*)::int FROM claim_items i WHERE i.claim_id=claims.id) AS item_count,
+      (SELECT COUNT(*)::int FROM photos p WHERE p.claim_id=claims.id) AS photo_count
      FROM claims WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 500`,
     params
   );
@@ -397,6 +406,27 @@ app.get('/api/summary', auth, wrap(async (req, res) => {
   const byCat = await pool.query(`SELECT category AS k, ${agg} FROM claims WHERE company=$1 ${extra} GROUP BY category ORDER BY SUM(total) DESC`, params);
   const byStatus = await pool.query(`SELECT status AS k, COUNT(*)::int n, COALESCE(SUM(total),0) total FROM claims WHERE company=$1 ${extra} GROUP BY status`, params);
   res.json({ all: all.rows[0], byPerson: byPerson.rows, byCat: byCat.rows, byStatus: byStatus.rows });
+}));
+
+// ---------- 照片 ----------
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+app.post('/api/photos', auth, express.raw({ type: PHOTO_TYPES, limit: '6mb' }), wrap(async (req, res) => {
+  const mime = (req.headers['content-type'] || '').split(';')[0];
+  if (!PHOTO_TYPES.includes(mime) || !Buffer.isBuffer(req.body) || !req.body.length)
+    return err(res, 400, 'Зөвхөн JPG/PNG зураг', '只能上传 JPG/PNG 图片');
+  const r = await pool.query('INSERT INTO photos (user_id, mime, size, data) VALUES ($1,$2,$3,$4) RETURNING id', [req.user.id, mime, req.body.length, req.body]);
+  res.json({ id: r.rows[0].id });
+}));
+app.get('/api/photos/:id', auth, wrap(async (req, res) => {
+  const r = await pool.query(
+    'SELECT p.user_id, p.mime, p.data, c.company, c.applicant_id FROM photos p LEFT JOIN claims c ON c.id=p.claim_id WHERE p.id=$1', [req.params.id]);
+  const p = r.rows[0];
+  if (!p) return err(res, 404, 'Олдсонгүй', '找不到');
+  const ok = p.user_id === req.user.id || (p.company && canAccess(req.user, p.company) && canSeeAll(req.user, p.company));
+  if (!ok) return err(res, 403, 'Эрхгүй', '无权限');
+  res.setHeader('Content-Type', p.mime);
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.send(p.data);
 }));
 
 // Excel(CSV) 导出：审批人/管理员可导出本公司明细

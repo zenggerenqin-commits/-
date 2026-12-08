@@ -301,20 +301,59 @@ async function loadList() {
   el.innerHTML = rows.map((r) => `<a class="claim" href="#/c/${S.company}/claim/${r.id}">
     <div class="l1"><span><b>${esc(r.claim_no)}</b> · ${esc(r.applicant_name)}</span><span class="amt">${money(r.total)}</span></div>
     <div class="sum">${esc(r.first_summary || '')}${r.item_count > 1 ? ` <span class="zh">+${r.item_count - 1}</span>` : ''}</div>
-    <div class="meta">${statusPill(r.status)}<span>${catName(r.category)}</span><span>${fmtD(r.created_at)}</span>${r.has_warning ? `<span style="color:var(--warn)">⚠ ${L('данс', '账号提醒')}</span>` : ''}</div>
+    <div class="meta">${statusPill(r.status)}<span>${catName(r.category)}</span><span>${fmtD(r.created_at)}</span>${r.photo_count ? `<span>📷 ${r.photo_count}</span>` : ''}${r.has_warning ? `<span style="color:var(--warn)">⚠ ${L('данс', '账号提醒')}</span>` : ''}</div>
   </a>`).join('');
 }
+
+// ================== 照片 ==================
+async function compressImage(file) {
+  try {
+    const url = URL.createObjectURL(file);
+    const img = await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = url; });
+    const max = 1600, k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    URL.revokeObjectURL(url);
+    const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.78));
+    if (blob) return blob;
+  } catch {}
+  if (['image/jpeg', 'image/png', 'image/webp'].includes(file.type) && file.size < 6e6) return file;
+  throw new Error(L('Зургийг уншиж чадсангүй', '无法读取这张图片', ' / '));
+}
+async function uploadPhoto(file) {
+  const blob = await compressImage(file);
+  const r = await fetch('/api/photos', { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg' }, body: blob, credentials: 'same-origin' });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(tr(data.error || 'HTTP ' + r.status));
+  return data.id;
+}
+function viewPhotos(ids, start) {
+  let k = start;
+  const show = () => {
+    modal(`<div class="viewer"><img src="/api/photos/${ids[k]}" alt="">
+      ${ids.length > 1 ? `<div style="display:flex;gap:12px;align-items:center;justify-content:center;margin-top:10px"><button class="btn ghost" id="vp" style="min-width:64px">‹</button><span>${k + 1} / ${ids.length}</span><button class="btn ghost" id="vn" style="min-width:64px">›</button></div>` : ''}
+      <div class="actions" style="margin-top:10px"><a class="btn light" href="/api/photos/${ids[k]}" target="_blank">${T('Томоор', '原图')}</a><button class="btn" id="vx">${T('Хаах', '关闭')}</button></div></div>`);
+    document.getElementById('vx').onclick = closeModal;
+    const p = document.getElementById('vp'), n = document.getElementById('vn');
+    if (p) p.onclick = () => { k = (k - 1 + ids.length) % ids.length; show(); };
+    if (n) n.onclick = () => { k = (k + 1) % ids.length; show(); };
+  };
+  show();
+}
+const thumbs = (ids, all) => ids.length ? `<div class="thumbs">${ids.map((id) => `<div class="th"><img src="/api/photos/${id}" loading="lazy" data-view="${all.indexOf(id)}" alt=""></div>`).join('')}</div>` : '';
 
 // ================== 新建 / 修改 ==================
 async function viewForm(editId) {
   setTheme();
   const today = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Ulaanbaatar' }).slice(0, 10);
-  const blank = () => ({ expense_date: '', summary: '', amount: '', has_ebarimt: null, no_receipt_reason: '' });
+  const blank = () => ({ expense_date: '', summary: '', amount: '', has_ebarimt: null, no_receipt_reason: '', photos: [] });
+  let uploading = 0;
   let d = { category: '', items: [blank()], bank: '', account_name: '', account_no: '', note: '' };
   if (editId) {
     const c = await api('GET', '/api/claims/' + editId);
     if (!c.can_edit) { toast(L('Засах боломжгүй', '不能修改')); return go(`#/c/${S.company}/claim/${editId}`); }
-    d = { category: c.category, items: c.items.map((i) => ({ expense_date: i.expense_date || '', summary: i.summary, amount: Number(i.amount), has_ebarimt: i.has_ebarimt, no_receipt_reason: i.no_receipt_reason || '' })), bank: c.bank, account_name: c.account_name, account_no: c.account_no, note: c.note || '', _last: c };
+    d = { category: c.category, items: c.items.map((i) => ({ expense_date: i.expense_date || '', summary: i.summary, amount: Number(i.amount), has_ebarimt: i.has_ebarimt, no_receipt_reason: i.no_receipt_reason || '', photos: i.photos || [] })), bank: c.bank, account_name: c.account_name, account_no: c.account_no, note: c.note || '', _last: c };
   }
   const saved = await api('GET', '/api/bank-accounts');
   const cats = co().categories;
@@ -363,10 +402,27 @@ async function viewForm(editId) {
       <label class="f">${T('И-баримт (ebarimt) байгаа юу?', '是否有 ebarimt 电子发票？')}</label>
       <div class="seg small"><button type="button" data-eb="1" class="${it.has_ebarimt === true ? 'on' : ''}">✓ ${T('Тийм', '有')}</button><button type="button" data-eb="0" class="${it.has_ebarimt === false ? 'on no' : ''}">✕ ${T('Үгүй', '没有')}</button></div>
       ${it.has_ebarimt === false ? `<label class="f">${T('Баримтгүй шалтгаан', '没有发票的原因')}</label><input type="text" data-k="no_receipt_reason" value="${esc(it.no_receipt_reason)}" placeholder="${L('Жишээ: хувь хүнээс худалдан авсан', '例：从个人处购买')}">` : ''}
+      <label class="f">📷 ${T('Зураг (баримт, бараа г.м.)', '照片（发票、实物等）')} <span class="zh">${T('заавал биш', '选填')}</span></label>
+      <div class="thumbs">${it.photos.map((id, k) => `<div class="th"><img src="/api/photos/${id}" data-pv="${k}" alt=""><button type="button" data-rmp="${k}">✕</button></div>`).join('')}
+        ${it._up ? `<div class="th add">⏳ ${it._up}</div>` : ''}
+        ${it.photos.length < 10 ? `<label class="th add">＋📷<small>${T('Зураг', '照片')}</small><input type="file" accept="image/*" multiple hidden data-up></label>` : ''}</div>
     </div>`).join('');
     box.querySelectorAll('.item').forEach((el) => {
       const i = +el.dataset.i;
       el.querySelectorAll('[data-k]').forEach((inp) => inp.oninput = () => { d.items[i][inp.dataset.k] = inp.value; calc(); });
+      el.querySelectorAll('[data-rmp]').forEach((b) => b.onclick = () => { d.items[i].photos.splice(+b.dataset.rmp, 1); renderItems(); });
+      el.querySelectorAll('[data-pv]').forEach((im) => im.onclick = () => viewPhotos(d.items[i].photos, +im.dataset.pv));
+      const up = el.querySelector('[data-up]');
+      if (up) up.onchange = async () => {
+        const files = [...up.files].slice(0, 10 - d.items[i].photos.length);
+        if (!files.length) return;
+        const it = d.items[i];
+        uploading += files.length; it._up = (it._up || 0) + files.length; renderItems();
+        for (const f of files) {
+          try { it.photos.push(await uploadPhoto(f)); } catch (er) { toast(er.message, 4000); }
+          uploading--; it._up--; renderItems();
+        }
+      };
       el.querySelectorAll('[data-eb]').forEach((b) => b.onclick = () => { d.items[i].has_ebarimt = b.dataset.eb === '1'; renderItems(); if (!d.items[i].has_ebarimt) { const r = document.querySelector(`.item[data-i="${i}"] [data-k=no_receipt_reason]`); if (r) r.focus(); } });
       const del = el.querySelector('[data-del]');
       if (del) del.onclick = () => { d.items.splice(i, 1); renderItems(); };
@@ -403,9 +459,10 @@ async function viewForm(editId) {
   if (d.account_no) check();
 
   const submit = async (confirm) => {
-    const body = { company: S.company, category: d.category, items: d.items.map((it) => ({ expense_date: it.expense_date, summary: it.summary, amount: Number(it.amount), has_ebarimt: it.has_ebarimt, no_receipt_reason: it.no_receipt_reason })),
+    const body = { company: S.company, category: d.category, items: d.items.map((it) => ({ expense_date: it.expense_date, summary: it.summary, amount: Number(it.amount), has_ebarimt: it.has_ebarimt, no_receipt_reason: it.no_receipt_reason, photo_ids: it.photos })),
       bank: bank.value, account_name: an.value, account_no: ano.value, note: document.getElementById('note').value, confirm_warning: !!confirm };
     if (body.items.some((it) => it.has_ebarimt === null)) body.items = body.items.map((it) => ({ ...it, has_ebarimt: it.has_ebarimt === null ? undefined : it.has_ebarimt }));
+    if (uploading > 0) { toast(L('Зураг хуулж байна, түр хүлээнэ үү', '照片还在上传，请稍等')); return; }
     const btn = document.getElementById('submit'); btn.disabled = true;
     try {
       const r = editId ? await api('PUT', '/api/claims/' + editId, body) : await api('POST', '/api/claims', body);
@@ -449,6 +506,7 @@ async function viewClaim(id) {
   const c = await api('GET', '/api/claims/' + id);
   const curStep = S.meta.steps.find((s) => s.status === c.status);
   const isCashier = curStep && curStep.step === 4;
+  const allPh = c.items.flatMap((i) => i.photos || []);
   const actMap = { submitted: ['Илгээсэн', '提交'], resubmitted: ['Дахин илгээсэн', '重新提交'], approved: ['Баталсан', '审批通过'], rejected: ['Буцаасан', '退回'], paid: ['Төлсөн', '已付款'], cancelled: ['Цуцалсан', '撤销'] };
   $app.innerHTML = `${topBar('#/c/' + S.company)}<div class="wrap">
     <div class="card">
@@ -462,7 +520,7 @@ async function viewClaim(id) {
     </div>
     <div class="card"><h3>${T('Зардлын задаргаа', '费用明细')}</h3>
       <table class="items"><tr><th>№</th><th>${T('Огноо', '日期')}</th><th>${T('Хураангуй', '摘要')}</th><th>ebarimt</th><th class="r">${T('Дүн', '金额')}</th></tr>
-      ${c.items.map((i) => `<tr><td>${i.seq}</td><td style="white-space:nowrap">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}${!i.has_ebarimt ? `<div class="zh" style="margin:0;color:var(--warn)">${T('Шалтгаан', '原因')}: ${esc(i.no_receipt_reason)}</div>` : ''}</td><td>${i.has_ebarimt ? '✓ ' + T('Тийм', '有') : '<span style="color:var(--warn)">✕ ' + T('Үгүй', '无') + '</span>'}</td><td class="r">${money(i.amount)}</td></tr>`).join('')}
+      ${c.items.map((i) => `<tr><td>${i.seq}</td><td style="white-space:nowrap">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}${!i.has_ebarimt ? `<div class="zh" style="margin:0;color:var(--warn)">${T('Шалтгаан', '原因')}: ${esc(i.no_receipt_reason)}</div>` : ''}</td><td>${i.has_ebarimt ? '✓ ' + T('Тийм', '有') : '<span style="color:var(--warn)">✕ ' + T('Үгүй', '无') + '</span>'}</td><td class="r">${money(i.amount)}</td></tr>${i.photos && i.photos.length ? `<tr class="phrow"><td></td><td colspan="4">${thumbs(i.photos, allPh)}</td></tr>` : ''}`).join('')}
       <tr><td></td><td></td><td><b>${T('Нийт', '合计')}</b></td><td></td><td class="r"><b>${money(c.total)}</b></td></tr></table>
       ${c.note ? `<p><b>${T('Тайлбар', '备注')}:</b> ${esc(c.note)}</p>` : ''}
     </div>
@@ -485,6 +543,7 @@ async function viewClaim(id) {
     </div>
   </div>`;
   bindCommon();
+  $app.querySelectorAll('[data-view]').forEach((im) => im.onclick = () => viewPhotos(allPh, +im.dataset.view));
   const cp = document.getElementById('cp');
   if (cp) cp.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(c.account_no).then(() => toast('✓ ' + L('Хуулсан', '已复制'))); };
   const doAct = async (kind) => {
@@ -502,6 +561,7 @@ async function viewClaim(id) {
 // ================== 打印报销单（中蒙对照） ==================
 async function viewPrint(id) {
   const c = await api('GET', '/api/claims/' + id);
+  const hasPh = c.items.some((i) => i.photos && i.photos.length);
   const comp = S.meta.companies[c.company];
   const cat = comp.categories.find((k) => k.code === c.category) || { mn: c.category, zh: '' };
   const st = S.meta.status[c.status];
@@ -511,7 +571,7 @@ async function viewPrint(id) {
     if (dn.action === 'rejected') return `<span class="stamp rej">REJECTED</span><br>Буцаасан<span class="zh">退回</span>`;
     return dn.action === 'paid' ? `<span class="stamp">PAID</span><br>Төлсөн<span class="zh">已付款</span>` : `<span class="stamp">APPROVED</span><br>Баталсан<span class="zh">已批准</span>`;
   };
-  $app.innerHTML = `<div class="print-bar"><button class="btn ghost" data-go="#/c/${c.company}/claim/${c.id}">‹ ${T('Буцах', '<span class="zh">返回</span>')}</button><button class="btn" id="pr">🖨 ${T('Хэвлэх / PDF хадгалах', '<span class="zh">打印</span> /<span class="zh">存为</span> PDF')}</button></div>
+  $app.innerHTML = `<div class="print-bar"><button class="btn ghost" data-go="#/c/${c.company}/claim/${c.id}">‹ ${T('Буцах', '返回')}</button><button class="btn" id="pr">🖨 ${T('Хэвлэх / PDF хадгалах', '打印 / 存为 PDF')}</button>${hasPh ? `<label class="btn ghost" style="font-weight:400"><input type="checkbox" id="pph" checked style="margin-right:6px">📷 ${T('Зураг хэвлэх', '打印照片')}</label>` : ''}</div>
   <div class="sheet">
     <div class="co-name">${esc(comp.mn)}</div>
     <h1>ЗАРДАЛ НӨХӨН ОЛГОХ ХУУДАС<span class="zh">费 用 报 销 单</span></h1>
@@ -540,9 +600,18 @@ async function viewPrint(id) {
       ${c.chain.map((s) => `<tr><td>${s.mn} ${Z(s.zh)}</td><td>${s.done ? esc(s.done.user_name) : ''}</td><td class="c">${stampFor(s)}</td><td class="c">${s.done ? fmtDT(s.done.created_at) : ''}</td><td class="sig">${s.done && s.done.comment ? `<small>${esc(s.done.comment)}</small>` : ''}</td></tr>`).join('')}
     </table>
     <div class="foot"><span>Хэвлэсэн<span class="zh">打印时间</span>: ${fmtDT(new Date())}</span><span>${esc(c.claim_no)}</span></div>
-  </div>`;
+  </div>
+  ${hasPh ? `<div class="sheet photos-sheet"><div class="sec" style="margin-top:0">Хавсралт зураг<span class="zh">附件照片</span> — ${esc(c.claim_no)}</div>
+    <div class="pgrid">${c.items.flatMap((i) => (i.photos || []).map((pid) => `<figure><img src="/api/photos/${pid}" alt=""><figcaption>#${i.seq} ${esc(i.expense_date || '')} ${esc(i.summary)} — ${money(i.amount)}</figcaption></figure>`)).join('')}</div></div>` : ''}`;
+  const pph = document.getElementById('pph');
+  if (pph) pph.onchange = () => document.body.classList.toggle('noph', !pph.checked);
+  document.body.classList.remove('noph');
   $app.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
-  document.getElementById('pr').onclick = () => window.print();
+  document.getElementById('pr').onclick = async () => {
+    // 等照片全部加载完再打印
+    await Promise.all([...document.querySelectorAll('.pgrid img')].map((im) => im.complete ? 0 : new Promise((r) => { im.onload = im.onerror = r; })));
+    window.print();
+  };
 }
 
 // ================== 账号管理 ==================
