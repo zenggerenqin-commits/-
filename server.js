@@ -27,7 +27,7 @@ function canAccess(user, company) {
   return !!COMPANIES[company] && (user.is_admin || (user.roles[company] || []).length > 0);
 }
 function canSeeAll(user, company) {
-  return user.is_admin || APPROVER_ROLES.some((r) => hasRole(user, company, r));
+  return user.is_admin || hasRole(user, company, 'viewer') || APPROVER_ROLES.some((r) => hasRole(user, company, r));
 }
 
 async function loadUser(id) {
@@ -347,6 +347,24 @@ app.post('/api/claims/:id/cancel', auth, wrap(async (req, res) => {
   await pool.query("UPDATE claims SET status='cancelled', updated_at=NOW() WHERE id=$1", [claim.id]);
   await pool.query("INSERT INTO approvals (claim_id, step, action, user_id, user_name) VALUES ($1,NULL,'cancelled',$2,$3)", [claim.id, req.user.id, req.user.name]);
   res.json({ ok: true });
+}));
+
+// 汇总：按人、按费用归属、按状态（老板/审批人/管理员）
+app.get('/api/summary', auth, wrap(async (req, res) => {
+  const company = req.query.company;
+  if (!canAccess(req.user, company) || !canSeeAll(req.user, company)) return err(res, 403, 'Эрхгүй', '无权限');
+  const params = [company];
+  let extra = " AND status <> 'cancelled'";
+  if (req.query.month) { params.push(req.query.month); extra += ` AND to_char(created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM')=$2`; }
+  const agg = `COUNT(*)::int n, COALESCE(SUM(total),0) total,
+    COALESCE(SUM(total) FILTER (WHERE status='paid'),0) paid,
+    COALESCE(SUM(total) FILTER (WHERE status LIKE 'pending_%'),0) pending,
+    COALESCE(SUM(total) FILTER (WHERE status='rejected'),0) rejected`;
+  const all = await pool.query(`SELECT ${agg} FROM claims WHERE company=$1 ${extra}`, params);
+  const byPerson = await pool.query(`SELECT applicant_name AS k, ${agg} FROM claims WHERE company=$1 ${extra} GROUP BY applicant_name ORDER BY SUM(total) DESC`, params);
+  const byCat = await pool.query(`SELECT category AS k, ${agg} FROM claims WHERE company=$1 ${extra} GROUP BY category ORDER BY SUM(total) DESC`, params);
+  const byStatus = await pool.query(`SELECT status AS k, COUNT(*)::int n, COALESCE(SUM(total),0) total FROM claims WHERE company=$1 ${extra} GROUP BY status`, params);
+  res.json({ all: all.rows[0], byPerson: byPerson.rows, byCat: byCat.rows, byStatus: byStatus.rows });
 }));
 
 // Excel(CSV) 导出：审批人/管理员可导出本公司明细

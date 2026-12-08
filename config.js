@@ -55,6 +55,7 @@ const ROLES = {
   exec: { mn: 'Гүйцэтгэх менежер', zh: '执行经理' },
   accountant: { mn: 'Нягтлан бодогч', zh: '会计' },
   cashier: { mn: 'Кассир', zh: '出纳' },
+  viewer: { mn: 'Захирал (зөвхөн харах)', zh: '老板（只查看）' },
 };
 
 const STATUS = {
@@ -75,6 +76,7 @@ const SEED_USERS = [
   { name: 'Хас', roles: { BE: ['exec'] } },
   { name: 'Батдэлгэр', roles: { AJ: ['accountant'], BE: ['accountant'] } },
   { name: 'Кассир', roles: { AJ: ['cashier'], BE: ['cashier'] } },
+  { name: 'Boss', ensure: true, roles: { AJ: ['viewer'], BE: ['viewer'] } },
 ];
 
 module.exports = { COMPANIES, BANKS, STEPS, ROLES, STATUS, SEED_USERS };

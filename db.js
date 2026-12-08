@@ -104,6 +104,16 @@ async function init() {
     }
     console.log('已创建初始账号 / Анхны хэрэглэгчид үүслээ');
   }
+  // 已经部署过的系统：补建后来新增的账号（如 Boss），已存在则不动
+  for (const u of SEED_USERS.filter((x) => x.ensure)) {
+    const ex = await pool.query('SELECT 1 FROM users WHERE LOWER(name)=LOWER($1)', [u.name]);
+    if (ex.rows[0]) continue;
+    const hash = await bcrypt.hash(process.env.INIT_PASSWORD || '123456', 10);
+    const r = await pool.query('INSERT INTO users (name, password_hash, must_change) VALUES ($1,$2,TRUE) RETURNING id', [u.name, hash]);
+    for (const [company, roles] of Object.entries(u.roles)) for (const role of roles)
+      await pool.query('INSERT INTO user_roles VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [r.rows[0].id, company, role]);
+    console.log('已补建账号 ' + u.name);
+  }
 }
 
 module.exports = { pool, init };

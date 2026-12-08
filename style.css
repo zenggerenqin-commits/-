@@ -180,3 +180,5 @@ table.items td.r, table.items th.r { text-align: right; white-space: nowrap; }
 @media (min-width: 700px) {
   .item .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
 }
+
+@media (max-width: 520px) { table.items th .zh { display: block; margin: 0; } }

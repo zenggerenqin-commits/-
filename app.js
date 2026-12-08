@@ -35,7 +35,8 @@ const go = (h) => { if (location.hash === h) route(); else location.hash = h; };
 const co = () => S.meta.companies[S.company];
 const myRoles = (c = S.company) => (S.me.roles[c] || []);
 const isApprover = (c = S.company) => myRoles(c).some((r) => ['finance', 'exec', 'accountant', 'cashier'].includes(r));
-const canSeeAll = (c = S.company) => S.me.is_admin || isApprover(c);
+const isViewer = (c = S.company) => myRoles(c).includes('viewer');
+const canSeeAll = (c = S.company) => S.me.is_admin || isViewer(c) || isApprover(c);
 const myCompanies = () => Object.keys(S.meta.companies).filter((c) => S.me.is_admin || myRoles(c).length);
 const catName = (code, c = S.company) => { const x = S.meta.companies[c].categories.find((k) => k.code === code); return x ? T(esc(x.mn), esc(x.zh)) : esc(code); };
 const statusPill = (s) => `<span class="pill ${s}">${S.meta.status[s].mn} · ${S.meta.status[s].zh}</span>`;
@@ -178,17 +179,20 @@ async function viewCompany() {
 // ================== 列表 ==================
 async function viewList() {
   setTheme();
-  const tabs = [['mine', T('Миний хүсэлт', '我的申请')]];
-  if (isApprover()) tabs.unshift(['todo', T('Батлах', '待我审批')]);
+  const tabs = [];
+  if (isApprover()) tabs.push(['todo', T('Батлах', '待我审批')]);
+  if (canSeeAll()) tabs.push(['sum', T('Тайлан', '汇总')]);
   if (canSeeAll()) tabs.push(['all', T('Бүгд', '全部')]);
+  if (!isViewer() || S.me.is_admin) tabs.splice(isApprover() ? 1 : 0, 0, ['mine', T('Миний хүсэлт', '我的申请')]);
   const saved = ls.get('tab-' + S.company, null);
   if (!S.tab || !tabs.some((t) => t[0] === S.tab)) S.tab = tabs.some((t) => t[0] === saved) ? saved : tabs[0][0];
   try { S.counts = await api('GET', '/api/counts'); } catch {}
   const cnt = S.counts[S.company] || {};
   const f = S.filters;
   $app.innerHTML = `${topBar()}<div class="wrap">
-    <p style="margin-top:0"><button class="btn block" data-go="#/c/${S.company}/new">＋ ${T('Шинэ зардлын хүсэлт', '新建报销申请')}</button></p>
+    ${isViewer() && !S.me.is_admin ? '' : `<p style="margin-top:0"><button class="btn block" data-go="#/c/${S.company}/new">＋ ${T('Шинэ зардлын хүсэлт', '新建报销申请')}</button></p>`}
     <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${k === 'todo' && cnt.todo ? `<span class="badge">${cnt.todo}</span>` : ''}${k === 'mine' && cnt.rejected ? `<span class="badge">${cnt.rejected}</span>` : ''}</button>`).join('')}</div>
+    ${S.tab === 'sum' ? `<div class="filters"><input type="month" id="sm" class="full" value="${esc(f.month || '')}"></div>` : ''}
     ${S.tab === 'all' ? `<div class="filters">
       <select id="fs"><option value="">${'Бүх төлөв · 全部状态'}</option>${Object.entries(S.meta.status).map(([k, v]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${v.mn} · ${v.zh}</option>`).join('')}</select>
       <input type="month" id="fm" value="${esc(f.month || '')}">
@@ -199,6 +203,7 @@ async function viewList() {
   </div>`;
   bindCommon();
   $app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { S.tab = b.dataset.tab; ls.set('tab-' + S.company, S.tab); viewList(); });
+  if (S.tab === 'sum') { const sm = document.getElementById('sm'); sm.onchange = () => { f.month = sm.value; loadSummary(); }; return loadSummary(); }
   if (S.tab === 'all') {
     const upd = () => { f.status = fs.value; f.month = fm.value; f.q = fq.value.trim(); loadList(); };
     const fs = document.getElementById('fs'), fm = document.getElementById('fm'), fq = document.getElementById('fq');
@@ -206,6 +211,22 @@ async function viewList() {
     document.getElementById('fx').onclick = (e) => { e.preventDefault(); location.href = `/api/export.csv?company=${S.company}${f.month ? '&month=' + f.month : ''}`; };
   }
   loadList();
+}
+async function loadSummary() {
+  const f = S.filters;
+  const qs = new URLSearchParams({ company: S.company }); if (f.month) qs.set('month', f.month);
+  const d = await api('GET', '/api/summary?' + qs);
+  const el = document.getElementById('list'); if (!el) return;
+  const a = d.all;
+  const tbl = (rows, name) => `<div style="overflow-x:auto"><table class="items" style="font-size:13px"><tr><th>${name}</th><th class="r">${T('Тоо', '笔数')}</th><th class="r">${T('Нийт', '合计')}</th><th class="r">${T('Төлсөн', '已付')}</th><th class="r">${T('Хүлээгдэж', '审批中')}</th></tr>
+    ${rows.map((r) => `<tr><td>${r._n}</td><td class="r">${r.n}</td><td class="r">${money(r.total)}</td><td class="r">${money(r.paid)}</td><td class="r">${money(r.pending)}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">—</td></tr>`}</table></div>`;
+  el.innerHTML = `<div class="card"><h3>${T('Нийт', '总计')} ${f.month ? esc(f.month) : T('(бүх хугацаа)', '（全部时间）')}</h3>
+      <dl class="kv"><dt>${T('Хүсэлтийн тоо', '报销单数')}</dt><dd>${a.n}</dd><dt>${T('Нийт дүн', '总金额')}</dt><dd><b>${money(a.total)}</b></dd>
+      <dt>${T('Төлсөн', '已付款')}</dt><dd style="color:var(--ok)">${money(a.paid)}</dd><dt>${T('Батлагдаж байгаа', '审批中')}</dt><dd style="color:var(--c)">${money(a.pending)}</dd><dt>${T('Буцаагдсан', '已退回')}</dt><dd style="color:var(--bad)">${money(a.rejected)}</dd></dl></div>
+    <div class="card"><h3>${T('Шат бүрт хүлээгдэж буй', '各审批环节')}</h3>${S.meta.steps.map((s) => { const x = d.byStatus.find((y) => y.k === s.status) || { n: 0, total: 0 }; return `<div class="urow"><span>${T(s.mn, s.zh)}</span><span>${x.n} · ${money(x.total)}</span></div>`; }).join('')}</div>
+    <div class="card"><h3>${T('Хүнээр', '按人员')}</h3>${tbl(d.byPerson.map((r) => ({ ...r, _n: esc(r.k) })), T('Нэр', '姓名'))}</div>
+    <div class="card"><h3>${T('Ангиллаар', '按费用归属')}</h3>${tbl(d.byCat.map((r) => ({ ...r, _n: catName(r.k) })), T('Ангилал', '归属'))}</div>
+    <p class="zh" style="text-align:center">${T('Дэлгэрэнгүйг «Бүгд» хэсгээс харна', '每一笔的明细和审批情况请看「全部」')}</p>`;
 }
 async function loadList() {
   const f = S.filters;
