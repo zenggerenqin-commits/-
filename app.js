@@ -290,11 +290,13 @@ async function loadList() {
 // ================== 新建 / 修改 ==================
 async function viewForm(editId) {
   setTheme();
-  let d = { category: '', items: [{ summary: '', amount: '', has_ebarimt: null, no_receipt_reason: '' }], bank: '', account_name: '', account_no: '', note: '' };
+  const today = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Ulaanbaatar' }).slice(0, 10);
+  const blank = () => ({ expense_date: '', summary: '', amount: '', has_ebarimt: null, no_receipt_reason: '' });
+  let d = { category: '', items: [blank()], bank: '', account_name: '', account_no: '', note: '' };
   if (editId) {
     const c = await api('GET', '/api/claims/' + editId);
     if (!c.can_edit) { toast('Засах боломжгүй / 不能修改'); return go(`#/c/${S.company}/claim/${editId}`); }
-    d = { category: c.category, items: c.items.map((i) => ({ summary: i.summary, amount: Number(i.amount), has_ebarimt: i.has_ebarimt, no_receipt_reason: i.no_receipt_reason || '' })), bank: c.bank, account_name: c.account_name, account_no: c.account_no, note: c.note || '', _last: c };
+    d = { category: c.category, items: c.items.map((i) => ({ expense_date: i.expense_date || '', summary: i.summary, amount: Number(i.amount), has_ebarimt: i.has_ebarimt, no_receipt_reason: i.no_receipt_reason || '' })), bank: c.bank, account_name: c.account_name, account_no: c.account_no, note: c.note || '', _last: c };
   }
   const saved = await api('GET', '/api/bank-accounts');
   const cats = co().categories;
@@ -335,8 +337,9 @@ async function viewForm(editId) {
     const box = document.getElementById('items');
     box.innerHTML = d.items.map((it, i) => `<div class="item" data-i="${i}">
       <span class="no">#${i + 1}</span>${d.items.length > 1 ? `<button type="button" class="del" data-del="${i}">✕ ${T('Устгах', '删除')}</button>` : ''}
-      <div class="grid">
-        <div><label class="f">${T('Хураангуй', '摘要')}</label><input type="text" data-k="summary" value="${esc(it.summary)}" placeholder="Юунд зарцуулсан · 用途说明"></div>
+      <label class="f">${T('Хураангуй', '摘要')}</label><input type="text" data-k="summary" value="${esc(it.summary)}" placeholder="Юунд зарцуулсан · 用途说明">
+      <div class="row">
+        <div><label class="f">${T('Зардал гарсан огноо', '费用产生日期')}</label><input type="date" data-k="expense_date" max="${today()}" value="${esc(it.expense_date)}"></div>
         <div><label class="f">${T('Дүн (₮)', '金额 (₮)')}</label><input type="number" data-k="amount" inputmode="decimal" min="0" step="0.01" value="${esc(it.amount)}"></div>
       </div>
       <label class="f">${T('И-баримт (ebarimt) байгаа юу?', '是否有 ebarimt 电子发票？')}</label>
@@ -355,7 +358,7 @@ async function viewForm(editId) {
   const calc = () => { document.getElementById('tot').textContent = money(d.items.reduce((s, it) => s + (Number(it.amount) || 0), 0)); };
   renderItems();
 
-  document.getElementById('add').onclick = () => { d.items.push({ summary: '', amount: '', has_ebarimt: null, no_receipt_reason: '' }); renderItems(); const all = document.querySelectorAll('.item [data-k=summary]'); all[all.length - 1].focus(); };
+  document.getElementById('add').onclick = () => { d.items.push(blank()); renderItems(); const all = document.querySelectorAll('.item [data-k=summary]'); all[all.length - 1].focus(); };
   document.querySelectorAll('[data-cat]').forEach((b) => b.onclick = () => { d.category = b.dataset.cat; document.querySelectorAll('[data-cat]').forEach((x) => x.classList.toggle('on', x === b)); });
 
   const bank = document.getElementById('bank'), an = document.getElementById('an'), ano = document.getElementById('ano');
@@ -382,7 +385,7 @@ async function viewForm(editId) {
   if (d.account_no) check();
 
   const submit = async (confirm) => {
-    const body = { company: S.company, category: d.category, items: d.items.map((it) => ({ summary: it.summary, amount: Number(it.amount), has_ebarimt: it.has_ebarimt, no_receipt_reason: it.no_receipt_reason })),
+    const body = { company: S.company, category: d.category, items: d.items.map((it) => ({ expense_date: it.expense_date, summary: it.summary, amount: Number(it.amount), has_ebarimt: it.has_ebarimt, no_receipt_reason: it.no_receipt_reason })),
       bank: bank.value, account_name: an.value, account_no: ano.value, note: document.getElementById('note').value, confirm_warning: !!confirm };
     if (body.items.some((it) => it.has_ebarimt === null)) body.items = body.items.map((it) => ({ ...it, has_ebarimt: it.has_ebarimt === null ? undefined : it.has_ebarimt }));
     const btn = document.getElementById('submit'); btn.disabled = true;
@@ -440,9 +443,9 @@ async function viewClaim(id) {
       </dl>
     </div>
     <div class="card"><h3>${T('Зардлын задаргаа', '费用明细')}</h3>
-      <table class="items"><tr><th>№</th><th>${T('Хураангуй', '摘要')}</th><th>ebarimt</th><th class="r">${T('Дүн', '金额')}</th></tr>
-      ${c.items.map((i) => `<tr><td>${i.seq}</td><td>${esc(i.summary)}${!i.has_ebarimt ? `<div class="zh" style="margin:0;color:var(--warn)">${T('Шалтгаан', '原因')}: ${esc(i.no_receipt_reason)}</div>` : ''}</td><td>${i.has_ebarimt ? '✓ ' + T('Тийм', '有') : '<span style="color:var(--warn)">✕ ' + T('Үгүй', '无') + '</span>'}</td><td class="r">${money(i.amount)}</td></tr>`).join('')}
-      <tr><td></td><td><b>${T('Нийт', '合计')}</b></td><td></td><td class="r"><b>${money(c.total)}</b></td></tr></table>
+      <table class="items"><tr><th>№</th><th>${T('Огноо', '日期')}</th><th>${T('Хураангуй', '摘要')}</th><th>ebarimt</th><th class="r">${T('Дүн', '金额')}</th></tr>
+      ${c.items.map((i) => `<tr><td>${i.seq}</td><td style="white-space:nowrap">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}${!i.has_ebarimt ? `<div class="zh" style="margin:0;color:var(--warn)">${T('Шалтгаан', '原因')}: ${esc(i.no_receipt_reason)}</div>` : ''}</td><td>${i.has_ebarimt ? '✓ ' + T('Тийм', '有') : '<span style="color:var(--warn)">✕ ' + T('Үгүй', '无') + '</span>'}</td><td class="r">${money(i.amount)}</td></tr>`).join('')}
+      <tr><td></td><td></td><td><b>${T('Нийт', '合计')}</b></td><td></td><td class="r"><b>${money(c.total)}</b></td></tr></table>
       ${c.note ? `<p><b>${T('Тайлбар', '备注')}:</b> ${esc(c.note)}</p>` : ''}
     </div>
     <div class="card"><h3>${T('Хүлээн авах данс', '收款账户')}</h3>
@@ -494,15 +497,15 @@ async function viewPrint(id) {
   <div class="sheet">
     <div class="co-name">${esc(comp.mn)}</div>
     <h1>ЗАРДАЛ НӨХӨН ОЛГОХ ХУУДАС<span class="zh">费 用 报 销 单</span></h1>
-    <div class="hdr"><span>Дугаар 单号: <b>${esc(c.claim_no)}</b></span><span>Огноо 日期: <b>${fmtD(c.created_at)}</b></span><span>Төлөв 状态: <b>${st.mn} ${st.zh}</b></span></div>
+    <div class="hdr"><span>Дугаар 单号: <b>${esc(c.claim_no)}</b></span><span>Хүсэлт гаргасан 申请日期: <b>${fmtD(c.created_at)}</b></span><span>Төлөв 状态: <b>${st.mn} ${st.zh}</b></span></div>
     <table>
       <tr><td class="lbl">Хүсэлт гаргагч 申请人</td><td><b>${esc(c.applicant_name)}</b></td><td class="lbl">Зардлын ангилал 费用归属</td><td><b>${esc(cat.mn)} ${esc(cat.zh)}</b></td></tr>
     </table>
     <div class="sec">Зардлын задаргаа 费用明细</div>
     <table>
-      <tr><th style="width:6%">№</th><th>Хураангуй 摘要</th><th style="width:14%">И-баримт<br>ebarimt</th><th style="width:22%">Баримтгүй шалтгаан<br>无发票原因</th><th style="width:16%">Дүн 金额 (₮)</th></tr>
-      ${c.items.map((i) => `<tr><td class="c">${i.seq}</td><td>${esc(i.summary)}</td><td class="c">${i.has_ebarimt ? 'Тийм 有' : 'Үгүй 无'}</td><td>${esc(i.no_receipt_reason || '')}</td><td class="r">${Number(i.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}</td></tr>`).join('')}
-      <tr class="tot"><td colspan="4" class="r">Нийт дүн 合计</td><td class="r">${money(c.total)}</td></tr>
+      <tr><th style="width:5%">№</th><th style="width:13%">Зардлын огноо<br>费用日期</th><th>Хураангуй 摘要</th><th style="width:11%">И-баримт<br>ebarimt</th><th style="width:20%">Баримтгүй шалтгаан<br>无发票原因</th><th style="width:15%">Дүн 金额 (₮)</th></tr>
+      ${c.items.map((i) => `<tr><td class="c">${i.seq}</td><td class="c">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}</td><td class="c">${i.has_ebarimt ? 'Тийм 有' : 'Үгүй 无'}</td><td>${esc(i.no_receipt_reason || '')}</td><td class="r">${Number(i.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}</td></tr>`).join('')}
+      <tr class="tot"><td colspan="5" class="r">Нийт дүн 合计</td><td class="r">${money(c.total)}</td></tr>
     </table>
     ${c.note ? `<div style="margin-top:5px">Тайлбар 备注: ${esc(c.note)}</div>` : ''}
     <div class="sec">Хүлээн авах данс 收款账户</div>

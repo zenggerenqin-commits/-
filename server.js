@@ -159,6 +159,9 @@ function validateClaim(b, company) {
   for (const [i, it] of b.items.entries()) {
     const n = i + 1;
     if (!String(it.summary || '').trim()) return `${n}-р мөр: хураангуй бичнэ үү / 第 ${n} 行：请填写摘要`;
+    const dt = String(it.expense_date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || isNaN(Date.parse(dt))) return `${n}-р мөр: зардал гарсан огноог оруулна уу / 第 ${n} 行：请填写费用产生日期`;
+    if (Date.parse(dt) > Date.now() + 36 * 3600e3) return `${n}-р мөр: ирээдүйн огноо оруулж болохгүй / 第 ${n} 行：费用日期不能是将来的日期`;
     const amt = Number(it.amount);
     if (!(amt > 0)) return `${n}-р мөр: дүн буруу / 第 ${n} 行：金额不正确`;
     if (typeof it.has_ebarimt !== 'boolean') return `${n}-р мөр: И-баримт байгаа эсэхийг сонгоно уу / 第 ${n} 行：请选择是否有 ebarimt`;
@@ -174,8 +177,8 @@ async function saveItems(client, claimId, items) {
     const amt = Math.round(Number(it.amount) * 100) / 100;
     total += amt;
     await client.query(
-      'INSERT INTO claim_items (claim_id, seq, summary, amount, has_ebarimt, no_receipt_reason) VALUES ($1,$2,$3,$4,$5,$6)',
-      [claimId, i + 1, String(it.summary).trim(), amt, it.has_ebarimt, it.has_ebarimt ? null : String(it.no_receipt_reason).trim()]
+      'INSERT INTO claim_items (claim_id, seq, summary, amount, has_ebarimt, no_receipt_reason, expense_date) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [claimId, i + 1, String(it.summary).trim(), amt, it.has_ebarimt, it.has_ebarimt ? null : String(it.no_receipt_reason).trim(), it.expense_date]
     );
   }
   await client.query('UPDATE claims SET total=$1 WHERE id=$2', [Math.round(total * 100) / 100, claimId]);
@@ -192,7 +195,7 @@ async function rememberAccount(client, userId, bank, name, no) {
 async function getClaim(id) {
   const c = await pool.query('SELECT * FROM claims WHERE id=$1', [id]);
   if (!c.rows[0]) return null;
-  const items = await pool.query('SELECT seq, summary, amount, has_ebarimt, no_receipt_reason FROM claim_items WHERE claim_id=$1 ORDER BY seq', [id]);
+  const items = await pool.query("SELECT seq, summary, amount, has_ebarimt, no_receipt_reason, to_char(expense_date,'YYYY-MM-DD') AS expense_date FROM claim_items WHERE claim_id=$1 ORDER BY seq", [id]);
   const hist = await pool.query('SELECT step, action, user_name, comment, created_at FROM approvals WHERE claim_id=$1 ORDER BY id', [id]);
   // 当前这一轮（最后一次提交之后）的审批记录
   let start = 0;
@@ -404,16 +407,16 @@ app.get('/api/export.csv', auth, wrap(async (req, res) => {
   let extra = '';
   if (req.query.month) { params.push(req.query.month); extra = ` AND to_char(c.created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM')=$2`; }
   const r = await pool.query(
-    `SELECT c.claim_no, to_char(c.created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM-DD') d, c.applicant_name, c.category, i.seq, i.summary, i.amount,
+    `SELECT c.claim_no, to_char(c.created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM-DD') d, c.applicant_name, c.category, i.seq, to_char(i.expense_date,'YYYY-MM-DD') ed, i.summary, i.amount,
        i.has_ebarimt, i.no_receipt_reason, c.bank, c.account_name, c.account_no, c.status,
        to_char(c.paid_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM-DD') p
      FROM claims c JOIN claim_items i ON i.claim_id=c.id WHERE c.company=$1 ${extra} ORDER BY c.claim_no, i.seq`, params);
   const cat = Object.fromEntries(COMPANIES[company].categories.map((c) => [c.code, `${c.mn} ${c.zh}`]));
-  const head = ['Дугаар 单号', 'Огноо 日期', 'Хүсэлт гаргагч 申请人', 'Ангилал 费用归属', '№', 'Хураангуй 摘要', 'Дүн 金额', 'И-баримт ebarimt', 'Баримтгүй шалтгаан 无发票原因', 'Банк 银行', 'Дансны нэр 户名', 'Дансны дугаар 账号', 'Төлөв 状态', 'Төлсөн огноо 付款日期'];
+  const head = ['Дугаар 单号', 'Огноо 日期', 'Хүсэлт гаргагч 申请人', 'Ангилал 费用归属', '№', 'Зардлын огноо 费用日期', 'Хураангуй 摘要', 'Дүн 金额', 'И-баримт ebarimt', 'Баримтгүй шалтгаан 无发票原因', 'Банк 银行', 'Дансны нэр 户名', 'Дансны дугаар 账号', 'Төлөв 状态', 'Төлсөн огноо 付款日期'];
   const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const lines = [head.map(q).join(',')];
   for (const x of r.rows) {
-    lines.push([x.claim_no, x.d, x.applicant_name, cat[x.category] || x.category, x.seq, x.summary, x.amount, x.has_ebarimt ? 'Тийм 有' : 'Үгүй 无', x.no_receipt_reason,
+    lines.push([x.claim_no, x.d, x.applicant_name, cat[x.category] || x.category, x.seq, x.ed, x.summary, x.amount, x.has_ebarimt ? 'Тийм 有' : 'Үгүй 无', x.no_receipt_reason,
       x.bank, x.account_name, "'" + x.account_no, `${STATUS[x.status].mn} ${STATUS[x.status].zh}`, x.p].map(q).join(','));
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');

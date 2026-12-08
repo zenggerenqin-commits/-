@@ -88,6 +88,8 @@ async function init() {
   await pool.query(SCHEMA);
   // 新增：员工自助注册，待管理员批准
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS pending BOOLEAN NOT NULL DEFAULT FALSE');
+  // 新增：每笔费用的产生日期
+  await pool.query('ALTER TABLE claim_items ADD COLUMN IF NOT EXISTS expense_date DATE');
   const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM users');
   if (rows[0].n === 0) {
     const initPw = process.env.INIT_PASSWORD || '123456';
