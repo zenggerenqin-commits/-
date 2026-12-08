@@ -31,8 +31,8 @@ function canSeeAll(user, company) {
 }
 
 async function loadUser(id) {
-  const u = await pool.query('SELECT id, name, is_admin, must_change, active FROM users WHERE id=$1', [id]);
-  if (!u.rows[0] || !u.rows[0].active) return null;
+  const u = await pool.query('SELECT id, name, is_admin, must_change, active, pending FROM users WHERE id=$1', [id]);
+  if (!u.rows[0] || !u.rows[0].active || u.rows[0].pending) return null;
   const r = await pool.query('SELECT company, role FROM user_roles WHERE user_id=$1', [id]);
   const roles = {};
   for (const row of r.rows) (roles[row.company] = roles[row.company] || []).push(row.role);
@@ -76,12 +76,41 @@ app.post('/api/login', wrap(async (req, res) => {
     return err(res, 401, 'Нэр эсвэл нууц үг буруу', '账号或密码错误');
   }
   loginFails.delete(key);
+  if (u.pending) return err(res, 403, 'Бүртгэл админы зөвшөөрөл хүлээж байна', '注册还在等待管理员批准，批准后才能登录');
   const tok = jwt.sign({ uid: u.id }, SECRET, { expiresIn: '30d' });
   res.cookie('tok', tok, { httpOnly: true, sameSite: 'lax', secure: req.secure, maxAge: 30 * 864e5 });
   res.json({ ok: true });
 }));
+// 员工自助注册（需管理员批准后才能登录）
+const regTimes = new Map();
+app.post('/api/register', wrap(async (req, res) => {
+  const t = regTimes.get(req.ip) || [];
+  const recent = t.filter((x) => Date.now() - x < 3600e3);
+  if (recent.length >= 5) return err(res, 429, 'Хэт олон удаа бүртгүүлсэн, дараа оролдоно уу', '注册次数过多，请稍后再试');
+  const name = normName(req.body.name);
+  const pw = String(req.body.password || '');
+  const companies = (Array.isArray(req.body.companies) ? req.body.companies : []).filter((c) => COMPANIES[c]);
+  if (!name || name.length > 40) return err(res, 400, 'Нэрээ зөв оруулна уу', '请正确填写姓名');
+  if (pw.length < 6) return err(res, 400, 'Нууц үг 6-аас дээш тэмдэгт', '密码至少 6 位');
+  if (!companies.length) return err(res, 400, 'Компани сонгоно уу', '请选择公司');
+  const ex = await pool.query('SELECT 1 FROM users WHERE LOWER(name)=LOWER($1)', [name]);
+  if (ex.rows[0]) return err(res, 400, 'Ийм нэр бүртгэлтэй байна. Овгийн эхний үсгийг нэмнэ үү (ж: Бат.Д)', '这个名字已经有人用了，请在名字后面加姓的首字母，例如 Бат.Д');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const r = await client.query('INSERT INTO users (name, password_hash, must_change, pending) VALUES ($1,$2,FALSE,TRUE) RETURNING id', [name, await bcrypt.hash(pw, 10)]);
+    for (const c of companies) await client.query("INSERT INTO user_roles VALUES ($1,$2,'member') ON CONFLICT DO NOTHING", [r.rows[0].id, c]);
+    await client.query('COMMIT');
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+  recent.push(Date.now()); regTimes.set(req.ip, recent);
+  res.json({ ok: true });
+}));
 app.post('/api/logout', (req, res) => { res.clearCookie('tok'); res.json({ ok: true }); });
-app.get('/api/me', auth, (req, res) => res.json(req.user));
+app.get('/api/me', auth, wrap(async (req, res) => {
+  const me = { ...req.user };
+  if (me.is_admin) me.pending_users = (await pool.query('SELECT COUNT(*)::int n FROM users WHERE pending')).rows[0].n;
+  res.json(me);
+}));
 app.post('/api/me/password', auth, wrap(async (req, res) => {
   const { old_password, new_password } = req.body;
   if (!new_password || String(new_password).length < 6) return err(res, 400, 'Шинэ нууц үг 6-аас дээш тэмдэгт байх ёстой', '新密码至少 6 位');
@@ -394,7 +423,7 @@ app.get('/api/export.csv', auth, wrap(async (req, res) => {
 
 // ---------- 账号管理（管理员） ----------
 app.get('/api/users', auth, adminOnly, wrap(async (req, res) => {
-  const u = await pool.query('SELECT id, name, is_admin, active, must_change, created_at FROM users ORDER BY id');
+  const u = await pool.query('SELECT id, name, is_admin, active, must_change, pending, created_at FROM users ORDER BY pending DESC, id');
   const r = await pool.query('SELECT user_id, company, role FROM user_roles');
   res.json(u.rows.map((x) => {
     const roles = {};
@@ -448,6 +477,16 @@ app.put('/api/users/:id', auth, adminOnly, wrap(async (req, res) => {
     if (e.user) return err(res, 400, 'Нууц үг 6-аас дээш тэмдэгт', '密码至少 6 位');
     throw e;
   } finally { client.release(); }
+}));
+
+app.post('/api/users/:id/approve', auth, adminOnly, wrap(async (req, res) => {
+  await pool.query('UPDATE users SET pending=FALSE WHERE id=$1', [req.params.id]);
+  res.json({ ok: true });
+}));
+app.post('/api/users/:id/reject', auth, adminOnly, wrap(async (req, res) => {
+  const r = await pool.query('DELETE FROM users WHERE id=$1 AND pending RETURNING id', [req.params.id]);
+  if (!r.rows[0]) return err(res, 400, 'Зөвхөн хүлээгдэж буй бүртгэлийг устгана', '只能拒绝待批准的注册');
+  res.json({ ok: true });
 }));
 
 // ---------- 前端页面 ----------

@@ -86,6 +86,8 @@ CREATE TABLE IF NOT EXISTS bank_accounts (
 
 async function init() {
   await pool.query(SCHEMA);
+  // 新增：员工自助注册，待管理员批准
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS pending BOOLEAN NOT NULL DEFAULT FALSE');
   const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM users');
   if (rows[0].n === 0) {
     const initPw = process.env.INIT_PASSWORD || '123456';

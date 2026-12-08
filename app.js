@@ -71,7 +71,7 @@ function showMenu() {
     ${myCompanies().length > 1 ? `<button data-m="co">⇄ ${T('Компани солих', '切换公司')}</button>` : ''}
     <button data-m="acct">👤 ${T('Хэрэглэгч солих', '切换账号')}</button>
     <button data-m="pw">🔑 ${T('Нууц үг солих', '修改密码')}</button>
-    ${S.me.is_admin ? `<button data-m="admin">⚙ ${T('Хэрэглэгчийн удирдлага', '账号管理')}</button>` : ''}
+    ${S.me.is_admin ? `<button data-m="admin">⚙ ${T('Хэрэглэгчийн удирдлага', '账号管理')}${S.me.pending_users ? `<span class="badge">${S.me.pending_users}</span>` : ''}</button>` : ''}
     <button data-m="install">📱 ${T('Утсанд суулгах заавар', '安装到手机')}</button>
     <button data-m="out">⎋ ${T('Гарах', '退出登录')}</button>
   </div><p><button class="btn ghost block" data-m="x">${T('Хаах', '关闭')}</button></p>`);
@@ -110,7 +110,9 @@ function viewLogin() {
         <p><button class="btn block" type="submit">${T('Нэвтрэх', '登录')}</button></p>
       </form>
     </div>
+    <p><button class="btn ghost block" data-go="#/register">${T('Шинэ ажилтан? Бүртгүүлэх', '新员工？注册账号')}</button></p>
   </div>`;
+  $app.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
   $app.querySelectorAll('[data-n]').forEach((b) => b.onclick = () => { document.getElementById('ln').value = b.dataset.n; $app.querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x === b)); document.getElementById('lp').focus(); });
   document.getElementById('lf').onsubmit = async (e) => {
     e.preventDefault();
@@ -124,6 +126,47 @@ function viewLogin() {
     } catch (er) {
       document.getElementById('lerr').innerHTML = `<div class="alert bad">${esc(er.message)}</div>`;
     }
+  };
+}
+
+// ================== 员工注册 ==================
+function viewRegister() {
+  S.company = null; setTheme();
+  const pref = ((location.pathname.match(/^\/(aj|be)/i) || [])[1] || '').toUpperCase();
+  $app.innerHTML = `<div class="login">
+    <div class="logo"><img src="/icon-192.png" alt=""><h1>${T('Бүртгүүлэх', '员工注册')}</h1></div>
+    <div class="card"><form id="rf">
+      <label class="f">${T('Нэр (нэвтрэх нэр)', '姓名（以后用它登录）')}</label>
+      <input type="text" id="rn" required autocapitalize="words" placeholder="Жишээ: Болд · 例：Болд">
+      <p class="zh" style="margin:4px 0 0">${T('Ижил нэртэй хүн байвал овгийн үсгийг нэмнэ (Бат.Д)', '如果有同名的人，名字后面加姓的首字母，如 Бат.Д')}</p>
+      <label class="f">${T('Компани', '所在公司')}</label>
+      <div class="seg">${Object.values(S.meta.companies).map((c) => `<button type="button" data-rc="${c.code}" class="${pref === c.code ? 'on' : ''}">${esc(c.mn)}<span class="zh">${esc(c.zh)}</span></button>`).join('')}</div>
+      <label class="f">${T('Нууц үг (6+)', '密码（至少 6 位）')}</label><input type="password" id="rp1" required autocomplete="new-password">
+      <label class="f">${T('Дахин оруулах', '再输一次')}</label><input type="password" id="rp2" required autocomplete="new-password">
+      <div id="rerr"></div>
+      <p><button class="btn block">${T('Бүртгүүлэх', '提交注册')}</button></p>
+    </form></div>
+    <p><button class="btn ghost block" data-go="#/login">‹ ${T('Нэвтрэх хуудас', '返回登录')}</button></p>
+  </div>`;
+  $app.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
+  $app.querySelectorAll('[data-rc]').forEach((b) => b.onclick = () => b.classList.toggle('on'));
+  document.getElementById('rf').onsubmit = async (e) => {
+    e.preventDefault();
+    const bad = (m) => document.getElementById('rerr').innerHTML = `<div class="alert bad">${m}</div>`;
+    const p1 = document.getElementById('rp1').value;
+    if (p1 !== document.getElementById('rp2').value) return bad(T('Хоёр нууц үг таарахгүй байна', '两次输入的密码不一致'));
+    const companies = [...$app.querySelectorAll('[data-rc].on')].map((b) => b.dataset.rc);
+    if (!companies.length) return bad(T('Компани сонгоно уу', '请选择公司'));
+    try {
+      const name = document.getElementById('rn').value.trim();
+      await api('POST', '/api/register', { name, password: p1, companies });
+      $app.innerHTML = `<div class="login"><div class="card" style="text-align:center">
+        <h3>✓ ${T('Бүртгэл илгээгдлээ', '注册已提交')}</h3>
+        <p>${T('Админ зөвшөөрсний дараа нэвтэрч болно.', '管理员批准后就可以登录了。')}</p>
+        <p><b>${esc(name)}</b></p>
+        <button class="btn block" data-go="#/login">${T('Нэвтрэх хуудас', '返回登录')}</button></div></div>`;
+      $app.querySelector('[data-go]').onclick = () => go('#/login');
+    } catch (er) { bad(esc(er.message)); }
   };
 }
 
@@ -186,11 +229,12 @@ async function viewList() {
   if (!isViewer() || S.me.is_admin) tabs.splice(isApprover() ? 1 : 0, 0, ['mine', T('Миний хүсэлт', '我的申请')]);
   const saved = ls.get('tab-' + S.company, null);
   if (!S.tab || !tabs.some((t) => t[0] === S.tab)) S.tab = tabs.some((t) => t[0] === saved) ? saved : tabs[0][0];
-  try { S.counts = await api('GET', '/api/counts'); } catch {}
+  try { S.counts = await api('GET', '/api/counts'); if (S.me.is_admin) S.me = await api('GET', '/api/me'); } catch {}
   const cnt = S.counts[S.company] || {};
   const f = S.filters;
   $app.innerHTML = `${topBar()}<div class="wrap">
     ${isViewer() && !S.me.is_admin ? '' : `<p style="margin-top:0"><button class="btn block" data-go="#/c/${S.company}/new">＋ ${T('Шинэ зардлын хүсэлт', '新建报销申请')}</button></p>`}
+    ${S.me.pending_users ? `<div class="alert warn" style="cursor:pointer" data-go="#/admin">👤 ${T(S.me.pending_users + ' шинэ бүртгэл зөвшөөрөл хүлээж байна', '有 ' + S.me.pending_users + ' 个新员工注册等待批准')} ›</div>` : ''}
     <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${k === 'todo' && cnt.todo ? `<span class="badge">${cnt.todo}</span>` : ''}${k === 'mine' && cnt.rejected ? `<span class="badge">${cnt.rejected}</span>` : ''}</button>`).join('')}</div>
     ${S.tab === 'sum' ? `<div class="filters"><input type="month" id="sm" class="full" value="${esc(f.month || '')}"></div>` : ''}
     ${S.tab === 'all' ? `<div class="filters">
@@ -486,16 +530,24 @@ async function viewAdmin() {
   if (!S.company) S.company = myCompanies()[0];
   setTheme();
   const users = await api('GET', '/api/users');
+  S.me.pending_users = users.filter((u) => u.pending).length;
+  const pend = users.filter((u) => u.pending);
   const roleTxt = (u) => Object.entries(u.roles).map(([c, rs]) => `${c}: ${rs.map((r) => S.meta.roles[r].zh).join('、')}`).join(' | ') || '—';
   $app.innerHTML = `${topBar('#/c/' + S.company)}<div class="wrap">
+    ${pend.length ? `<div class="card" style="border:2px solid var(--warn)"><h3>${T('Зөвшөөрөл хүлээж буй бүртгэл', '待批准的注册')} (${pend.length})</h3>
+      ${pend.map((u) => `<div class="urow" style="flex-wrap:wrap"><div><b>${esc(u.name)}</b><div class="roles">${esc(roleTxt(u))} · ${fmtDT(u.created_at)}</div></div>
+        <div style="display:flex;gap:8px;width:100%"><button class="btn bad" style="flex:1" data-rej="${u.id}">${T('Татгалзах', '拒绝')}</button><button class="btn ok" style="flex:1" data-apr="${u.id}">${T('Зөвшөөрөх', '批准')}</button></div></div>`).join('')}
+    </div>` : ''}
     <div class="card"><h3>${T('Хэрэглэгчид', '账号管理')}</h3>
       <p><button class="btn block" id="nu">＋ ${T('Шинэ хэрэглэгч', '新建员工账号')}</button></p>
-      ${users.map((u) => `<div class="urow"><div><b>${esc(u.name)}</b> ${u.is_admin ? '<span class="pill">Admin</span>' : ''} ${!u.active ? '<span class="pill cancelled">Идэвхгүй 停用</span>' : ''}<div class="roles">${esc(roleTxt(u))}</div></div><button class="btn ghost" data-u="${u.id}">${T('Засах', '编辑')}</button></div>`).join('')}
+      ${users.filter((u) => !u.pending).map((u) => `<div class="urow"><div><b>${esc(u.name)}</b> ${u.is_admin ? '<span class="pill">Admin</span>' : ''} ${!u.active ? '<span class="pill cancelled">Идэвхгүй 停用</span>' : ''}<div class="roles">${esc(roleTxt(u))}</div></div><button class="btn ghost" data-u="${u.id}">${T('Засах', '编辑')}</button></div>`).join('')}
     </div>
     <div class="alert info">${T('Ажилтан: хүсэлт гаргах. Батлагч нар тухайн компанийн бүх хүсэлтийг харна.', '员工：只能提交和查看自己的报销；审批人（财务经理/执行经理/会计/出纳）可以看到该公司全部报销单。')}</div>
   </div>`;
   bindCommon();
   document.getElementById('nu').onclick = () => userForm(null);
+  $app.querySelectorAll('[data-apr]').forEach((b) => b.onclick = async () => { await api('POST', `/api/users/${b.dataset.apr}/approve`); toast('✓ Зөвшөөрлөө / 已批准'); viewAdmin(); });
+  $app.querySelectorAll('[data-rej]').forEach((b) => b.onclick = async () => { if (!confirm('Татгалзах уу? / 确定拒绝并删除这个注册？')) return; await api('POST', `/api/users/${b.dataset.rej}/reject`); toast('✓'); viewAdmin(); });
   $app.querySelectorAll('[data-u]').forEach((b) => b.onclick = () => userForm(users.find((u) => u.id === +b.dataset.u)));
 }
 function userForm(u) {
@@ -533,6 +585,7 @@ async function route() {
   try {
     if (!S.meta) S.meta = await api('GET', '/api/meta');
     if (h === '#/login') return viewLogin();
+    if (h === '#/register') return viewRegister();
     if (!S.me) {
       try { S.me = await api('GET', '/api/me'); } catch { return; }
     }
