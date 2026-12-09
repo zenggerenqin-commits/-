@@ -134,6 +134,7 @@ async function init() {
 
   // v3：转发加签 + 出库/采购/其他审批
   await pool.query(`
+    ALTER TABLE claims ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'MNT';
     ALTER TABLE claims ADD COLUMN IF NOT EXISTS fwd_user_id INT;
     ALTER TABLE claims ADD COLUMN IF NOT EXISTS fwd_user_name TEXT;
     ALTER TABLE claims ADD COLUMN IF NOT EXISTS fwd_after INT;

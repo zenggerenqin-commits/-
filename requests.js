@@ -1,6 +1,6 @@
 // 出库审批 / 采购审批 / 其他审批（三家公司通用）
 // 流程在提交时确定并保存在 requests.flow 里；每一步都可以「同意并转发给他人加签」
-const { COMPANIES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES, buildFlow } = require('./config');
+const { CURRENCIES, COMPANIES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES, buildFlow } = require('./config');
 
 module.exports = function mountRequests(app, ctx) {
   const { pool, auth, wrap, err, canAccess, hasRole, loadUser } = ctx;
@@ -33,6 +33,14 @@ module.exports = function mountRequests(app, ctx) {
 
   const num = (v) => (v === '' || v == null ? null : Number(v));
   function clean(company, type, d) {
+    const cr = cleanInner(company, type, d);
+    if (cr.e) return cr;
+    const cur = d.currency || 'MNT';
+    if (!CURRENCIES.some((x) => x.code === cur)) return { e: 'Валют буруу / 币种不正确' };
+    cr.data.currency = cur;
+    return cr;
+  }
+  function cleanInner(company, type, d) {
     const t = (v, max = 500) => String(v ?? '').trim().slice(0, max);
     if (type === 'OTH') {
       const out = { title: t(d.title, 200), content: t(d.content, 4000), amount: num(d.amount) };
@@ -127,7 +135,7 @@ module.exports = function mountRequests(app, ctx) {
     const r = await pool.query(
       `SELECT id, req_no, type, applicant_name, status, step_idx, flow->step_idx AS cur, fwd_user_name, total, created_at,
         COALESCE(data->>'title', data->'items'->0->>'name') AS first, jsonb_array_length(COALESCE(data->'items','[]'::jsonb)) AS item_count,
-        data->>'origin' AS origin, data->>'receiver' AS receiver,
+        data->>'origin' AS origin, COALESCE(data->>'currency','MNT') AS currency, data->>'receiver' AS receiver,
         (SELECT COUNT(*)::int FROM photos p WHERE p.request_id=requests.id) AS photo_count
        FROM requests WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 500`, params);
     res.json(r.rows);

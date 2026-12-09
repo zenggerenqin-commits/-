@@ -174,4 +174,10 @@ function buildFlow(type, data) {
   return [STEP_EXEC];
 }
 
-module.exports = { PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES, buildFlow, COMPANIES, BANKS, STEPS, ROLES, STATUS, SEED_USERS, FINAL_STATUS, PAID_STATUSES, GW_ROLE_GRANTS };
+const CURRENCIES = [
+  { code: 'MNT', sym: '₮', mn: 'Төгрөг', zh: '蒙图' },
+  { code: 'CNY', sym: '¥', mn: 'Юань', zh: '人民币' },
+  { code: 'USD', sym: '$', mn: 'Ам.доллар', zh: '美元' },
+];
+
+module.exports = { CURRENCIES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES, buildFlow, COMPANIES, BANKS, STEPS, ROLES, STATUS, SEED_USERS, FINAL_STATUS, PAID_STATUSES, GW_ROLE_GRANTS };

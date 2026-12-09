@@ -4,7 +4,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const cookieParser = require('cookie-parser');
 const { pool, init } = require('./db');
-const { COMPANIES, BANKS, STEPS, ROLES, STATUS, FINAL_STATUS, PAID_STATUSES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES } = require('./config');
+const { CURRENCIES, COMPANIES, BANKS, STEPS, ROLES, STATUS, FINAL_STATUS, PAID_STATUSES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES } = require('./config');
 let reqApi = null; // 出库/采购/其他审批模块（下面挂载）
 const UNPAID_PENDING = ['pending_finance', 'pending_exec', 'pending_cashier'];
 
@@ -63,7 +63,7 @@ const adminOnly = (req, res, next) => (req.user.is_admin ? next() : err(res, 403
 
 // ---------- 基础数据 ----------
 app.get('/api/meta', (req, res) => res.json({ companies: COMPANIES, banks: BANKS, steps: STEPS, roles: ROLES, status: STATUS,
-  products: PRODUCTS, other_product: OTHER_PRODUCT, purposes: OUT_PURPOSES, origins: ORIGINS, req_types: REQ_TYPES }));
+  currencies: CURRENCIES, products: PRODUCTS, other_product: OTHER_PRODUCT, purposes: OUT_PURPOSES, origins: ORIGINS, req_types: REQ_TYPES }));
 
 // ---------- 登录 ----------
 const loginFails = new Map();
@@ -154,6 +154,8 @@ app.post('/api/bank-accounts/check', auth, wrap(async (req, res) => {
 function validateClaim(b, company) {
   const c = COMPANIES[company];
   if (!c) return 'Компани буруу / 公司不正确';
+  if (b.currency == null) b.currency = 'MNT';
+  if (!CURRENCIES.some((x) => x.code === b.currency)) return 'Валют буруу / 币种不正确';
   if (!BANKS.includes(b.bank)) return 'Банк сонгоно уу / 请选择银行';
   if (!normName(b.account_name)) return 'Дансны нэр оруулна уу / 请填写收款户名';
   if (!/^\d{4,30}$/.test(normNo(b.account_no))) return 'Дансны дугаар буруу (зөвхөн тоо) / 账号格式不正确（只能是数字）';
@@ -258,9 +260,9 @@ app.post('/api/claims', auth, wrap(async (req, res) => {
     const seq = m.rows[0] ? parseInt(m.rows[0].claim_no.slice(prefix.length), 10) + 1 : 1;
     const claimNo = prefix + String(seq).padStart(4, '0');
     const ins = await client.query(
-      `INSERT INTO claims (company, claim_no, applicant_id, applicant_name, category, bank, account_name, account_no, account_warning, note, status, step)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending_finance',1) RETURNING id`,
-      [company, claimNo, req.user.id, req.user.name, b.items[0].category || '', b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null]
+      `INSERT INTO claims (company, claim_no, applicant_id, applicant_name, category, bank, account_name, account_no, account_warning, note, status, step, currency)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending_finance',1,$11) RETURNING id`,
+      [company, claimNo, req.user.id, req.user.name, b.items[0].category || '', b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null, b.currency]
     );
     const id = ins.rows[0].id;
     await saveItems(client, id, b.items, req.user.id);
@@ -293,9 +295,9 @@ app.put('/api/claims/:id', auth, wrap(async (req, res) => {
   try {
     await client.query('BEGIN');
     await client.query(
-      `UPDATE claims SET bank=$1, account_name=$2, account_no=$3, account_warning=$4, note=$5,
+      `UPDATE claims SET currency=$7, bank=$1, account_name=$2, account_no=$3, account_warning=$4, note=$5,
        status='pending_finance', step=1, paid_at=NULL, fwd_user_id=NULL, fwd_user_name=NULL, fwd_after=NULL, updated_at=NOW() WHERE id=$6`,
-      [b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null, claim.id]
+      [b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null, claim.id, b.currency]
     );
     await saveItems(client, claim.id, b.items, req.user.id);
     await client.query("INSERT INTO approvals (claim_id, step, action, user_id, user_name) VALUES ($1,0,'resubmitted',$2,$3)", [claim.id, req.user.id, req.user.name]);
@@ -333,7 +335,7 @@ app.get('/api/claims', auth, wrap(async (req, res) => {
     where.push(`(claim_no ILIKE $${params.length} OR applicant_name ILIKE $${params.length} OR EXISTS (SELECT 1 FROM claim_items i WHERE i.claim_id=claims.id AND i.summary ILIKE $${params.length}))`);
   }
   const r = await pool.query(
-    `SELECT id, claim_no, applicant_name, category, total, status, step, fwd_user_name, created_at, paid_at, account_warning IS NOT NULL AS has_warning,
+    `SELECT id, claim_no, applicant_name, category, total, currency, status, step, fwd_user_name, created_at, paid_at, account_warning IS NOT NULL AS has_warning,
       (SELECT summary FROM claim_items i WHERE i.claim_id=claims.id ORDER BY seq LIMIT 1) AS first_summary,
       (SELECT array_agg(DISTINCT i.category) FROM claim_items i WHERE i.claim_id=claims.id) AS categories,
       (SELECT COUNT(*)::int FROM claim_items i WHERE i.claim_id=claims.id) AS item_count,
@@ -473,8 +475,9 @@ app.get('/api/summary', auth, wrap(async (req, res) => {
   const company = req.query.company;
   if (!canAccess(req.user, company) || !canSeeAll(req.user, company)) return err(res, 403, 'Эрхгүй', '无权限');
   const params = [company];
-  let extra = " AND status <> 'cancelled'";
-  if (req.query.month) { params.push(req.query.month); extra += ` AND to_char(created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM')=$2`; }
+  params.push(CURRENCIES.some((x) => x.code === req.query.currency) ? req.query.currency : 'MNT');
+  let extra = " AND status <> 'cancelled' AND currency=$2";
+  if (req.query.month) { params.push(req.query.month); extra += ` AND to_char(created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM')=$3`; }
   const PAID = PAID_STATUSES.map((x) => `'${x}'`).join(','), UNP = UNPAID_PENDING.map((x) => `'${x}'`).join(',');
   const aggOf = (amt) => `COUNT(DISTINCT claims.id)::int n, COALESCE(SUM(${amt}),0) total,
     COALESCE(SUM(${amt}) FILTER (WHERE status IN (${PAID})),0) paid,
@@ -520,16 +523,16 @@ app.get('/api/export.csv', auth, wrap(async (req, res) => {
   let extra = '';
   if (req.query.month) { params.push(req.query.month); extra = ` AND to_char(c.created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM')=$2`; }
   const r = await pool.query(
-    `SELECT c.claim_no, to_char(c.created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM-DD') d, c.applicant_name, i.category, i.seq, to_char(i.expense_date,'YYYY-MM-DD') ed, i.summary, i.amount,
+    `SELECT c.claim_no, to_char(c.created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM-DD') d, c.applicant_name, i.category, c.currency, i.seq, to_char(i.expense_date,'YYYY-MM-DD') ed, i.summary, i.amount,
        i.has_ebarimt, i.no_receipt_reason, c.bank, c.account_name, c.account_no, c.status,
        to_char(c.paid_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM-DD') p
      FROM claims c JOIN claim_items i ON i.claim_id=c.id WHERE c.company=$1 ${extra} ORDER BY c.claim_no, i.seq`, params);
   const cat = Object.fromEntries(COMPANIES[company].categories.map((c) => [c.code, `${c.mn} ${c.zh}`]));
-  const head = ['Дугаар 单号', 'Огноо 日期', 'Хүсэлт гаргагч 申请人', 'Ангилал 费用归属', '№', 'Зардлын огноо 费用日期', 'Хураангуй 摘要', 'Дүн 金额', 'И-баримт ebarimt', 'Баримтгүй шалтгаан 无发票原因', 'Банк 银行', 'Дансны нэр 户名', 'Дансны дугаар 账号', 'Төлөв 状态', 'Төлсөн огноо 付款日期'];
+  const head = ['Дугаар 单号', 'Огноо 日期', 'Хүсэлт гаргагч 申请人', 'Ангилал 费用归属', 'Валют 币种', '№', 'Зардлын огноо 费用日期', 'Хураангуй 摘要', 'Дүн 金额', 'И-баримт ebarimt', 'Баримтгүй шалтгаан 无发票原因', 'Банк 银行', 'Дансны нэр 户名', 'Дансны дугаар 账号', 'Төлөв 状态', 'Төлсөн огноо 付款日期'];
   const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const lines = [head.map(q).join(',')];
   for (const x of r.rows) {
-    lines.push([x.claim_no, x.d, x.applicant_name, cat[x.category] || x.category, x.seq, x.ed, x.summary, x.amount, x.has_ebarimt ? 'Тийм 有' : 'Үгүй 无', x.no_receipt_reason,
+    lines.push([x.claim_no, x.d, x.applicant_name, cat[x.category] || x.category, x.currency, x.seq, x.ed, x.summary, x.amount, x.has_ebarimt ? 'Тийм 有' : 'Үгүй 无', x.no_receipt_reason,
       x.bank, x.account_name, "'" + x.account_no, `${STATUS[x.status].mn} ${STATUS[x.status].zh}`, x.p].map(q).join(','));
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');

@@ -6,7 +6,11 @@ const S = { me: null, meta: null, company: null, counts: {}, tab: null, filters:
 const $app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const T = (mn, zh) => `<span class="mn">${mn}</span><span class="zh">${zh}</span>`;
-const money = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' ₮';
+const CUR_SYM = { MNT: '₮', CNY: '¥', USD: '$' };
+const curSym = (c) => CUR_SYM[c || 'MNT'] || c;
+const money = (n, cur) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' ' + curSym(cur);
+// 币种选择按钮
+const curSeg = (cur) => `<label class="f" style="margin-top:0">${T('Валют', '币种')}</label><div class="seg small curseg">${S.meta.currencies.map((x) => `<button type="button" data-cur="${x.code}" class="${(cur || 'MNT') === x.code ? 'on' : ''}">${x.sym} ${esc(x.mn)}<span class="zh">${esc(x.zh)} ${x.code}</span></button>`).join('')}</div>`;
 const fmtDT = (d) => d ? new Date(d).toLocaleString('sv-SE', { timeZone: 'Asia/Ulaanbaatar' }).slice(0, 16) : '';
 const fmtD = (d) => d ? fmtDT(d).slice(0, 10) : '';
 const ls = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
@@ -261,7 +265,7 @@ async function viewList() {
     ${isViewer() && !S.me.is_admin ? '' : `<p style="margin-top:0"><button class="btn block" data-go="#/c/${S.company}/new">＋ ${T('Шинэ зардлын хүсэлт', '新建报销申请')}</button></p>`}
     ${S.me.pending_users ? `<div class="alert warn" style="cursor:pointer" data-go="#/admin">👤 ${T(S.me.pending_users + ' шинэ бүртгэл зөвшөөрөл хүлээж байна', '有 ' + S.me.pending_users + ' 个新员工注册等待批准')} ›</div>` : ''}
     <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${k === 'todo' && cnt.todo ? `<span class="badge">${cnt.todo}</span>` : ''}${k === 'mine' && cnt.rejected ? `<span class="badge">${cnt.rejected}</span>` : ''}</button>`).join('')}</div>
-    ${S.tab === 'sum' ? `<div class="filters"><input type="month" id="sm" class="full" value="${esc(f.month || '')}"></div>` : ''}
+    ${S.tab === 'sum' ? `<div class="filters"><input type="month" id="sm" value="${esc(f.month || '')}"><select id="scur">${S.meta.currencies.map((x) => `<option value="${x.code}" ${(f.cur || 'MNT') === x.code ? 'selected' : ''}>${x.sym} ${L(x.mn, x.zh)}</option>`).join('')}</select></div>` : ''}
     ${S.tab === 'all' ? `<div class="filters">
       <select id="fs"><option value="">${L('Бүх төлөв', '全部状态')}</option>${Object.entries(S.meta.status).map(([k, v]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${L(v.mn, v.zh)}</option>`).join('')}</select>
       <input type="month" id="fm" value="${esc(f.month || '')}">
@@ -272,7 +276,7 @@ async function viewList() {
   </div>`;
   bindCommon();
   $app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { S.tab = b.dataset.tab; ls.set('tab-' + S.company, S.tab); viewList(); });
-  if (S.tab === 'sum') { const sm = document.getElementById('sm'); sm.onchange = () => { f.month = sm.value; loadSummary(); }; return loadSummary(); }
+  if (S.tab === 'sum') { const sm = document.getElementById('sm'); sm.onchange = () => { f.month = sm.value; loadSummary(); }; const sc = document.getElementById('scur'); sc.onchange = () => { f.cur = sc.value; loadSummary(); }; return loadSummary(); }
   if (S.tab === 'all') {
     const upd = () => { f.status = fs.value; f.month = fm.value; f.q = fq.value.trim(); loadList(); };
     const fs = document.getElementById('fs'), fm = document.getElementById('fm'), fq = document.getElementById('fq');
@@ -283,16 +287,16 @@ async function viewList() {
 }
 async function loadSummary() {
   const f = S.filters;
-  const qs = new URLSearchParams({ company: S.company }); if (f.month) qs.set('month', f.month);
+  const qs = new URLSearchParams({ company: S.company, currency: f.cur || 'MNT' }); if (f.month) qs.set('month', f.month);
   const d = await api('GET', '/api/summary?' + qs);
   const el = document.getElementById('list'); if (!el) return;
   const a = d.all;
   const tbl = (rows, name) => `<div style="overflow-x:auto"><table class="items" style="font-size:13px"><tr><th>${name}</th><th class="r">${T('Тоо', '笔数')}</th><th class="r">${T('Нийт', '合计')}</th><th class="r">${T('Төлсөн', '已付')}</th><th class="r">${T('Хүлээгдэж', '审批中')}</th></tr>
-    ${rows.map((r) => `<tr><td>${r._n}</td><td class="r">${r.n}</td><td class="r">${money(r.total)}</td><td class="r">${money(r.paid)}</td><td class="r">${money(r.pending)}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">—</td></tr>`}</table></div>`;
+    ${rows.map((r) => `<tr><td>${r._n}</td><td class="r">${r.n}</td><td class="r">${money(r.total, f.cur)}</td><td class="r">${money(r.paid, f.cur)}</td><td class="r">${money(r.pending, f.cur)}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">—</td></tr>`}</table></div>`;
   el.innerHTML = `<div class="card"><h3>${T('Нийт', '总计')} ${f.month ? esc(f.month) : T('(бүх хугацаа)', '（全部时间）')}</h3>
-      <dl class="kv"><dt>${T('Хүсэлтийн тоо', '报销单数')}</dt><dd>${a.n}</dd><dt>${T('Нийт дүн', '总金额')}</dt><dd><b>${money(a.total)}</b></dd>
-      <dt>${T('Төлсөн', '已付款')}</dt><dd style="color:var(--ok)">${money(a.paid)}</dd><dt>${T('Батлагдаж байгаа', '审批中')}</dt><dd style="color:var(--c)">${money(a.pending)}</dd><dt>${T('Буцаагдсан', '已退回')}</dt><dd style="color:var(--bad)">${money(a.rejected)}</dd></dl></div>
-    <div class="card"><h3>${T('Шат бүрт хүлээгдэж буй', '各审批环节')}</h3>${S.meta.steps.map((s) => { const x = d.byStatus.find((y) => y.k === s.status) || { n: 0, total: 0 }; return `<div class="urow"><span>${T(s.mn, s.zh)}</span><span>${x.n} · ${money(x.total)}</span></div>`; }).join('')}</div>
+      <dl class="kv"><dt>${T('Хүсэлтийн тоо', '报销单数')}</dt><dd>${a.n}</dd><dt>${T('Нийт дүн', '总金额')}</dt><dd><b>${money(a.total, f.cur)}</b></dd>
+      <dt>${T('Төлсөн', '已付款')}</dt><dd style="color:var(--ok)">${money(a.paid, f.cur)}</dd><dt>${T('Батлагдаж байгаа', '审批中')}</dt><dd style="color:var(--c)">${money(a.pending, f.cur)}</dd><dt>${T('Буцаагдсан', '已退回')}</dt><dd style="color:var(--bad)">${money(a.rejected, f.cur)}</dd></dl></div>
+    <div class="card"><h3>${T('Шат бүрт хүлээгдэж буй', '各审批环节')}</h3>${S.meta.steps.map((s) => { const x = d.byStatus.find((y) => y.k === s.status) || { n: 0, total: 0 }; return `<div class="urow"><span>${T(s.mn, s.zh)}</span><span>${x.n} · ${money(x.total, f.cur)}</span></div>`; }).join('')}</div>
     <div class="card"><h3>${T('Хүнээр', '按人员')}</h3>${tbl(d.byPerson.map((r) => ({ ...r, _n: esc(r.k) })), T('Нэр', '姓名'))}</div>
     ${co().categories.length ? `<div class="card"><h3>${T('Ангиллаар', '按费用归属')}</h3>${tbl(d.byCat.map((r) => ({ ...r, _n: catName(r.k) })), T('Ангилал', '归属'))}</div>` : ''}
     <p class="zh" style="text-align:center">${T('Дэлгэрэнгүйг «Бүгд» хэсгээс харна', '每一笔的明细和审批情况请看「全部」')}</p>`;
@@ -306,7 +310,7 @@ async function loadList() {
   if (!el) return;
   if (!rows.length) { el.innerHTML = `<div class="empty">${S.tab === 'todo' ? T('Батлах хүсэлт алга', '暂无待审批') : T('Хүсэлт алга', '暂无记录')}</div>`; return; }
   el.innerHTML = rows.map((r) => `<a class="claim" href="#/c/${S.company}/claim/${r.id}">
-    <div class="l1"><span><b>${esc(r.claim_no)}</b> · ${esc(r.applicant_name)}</span><span class="amt">${money(r.total)}</span></div>
+    <div class="l1"><span><b>${esc(r.claim_no)}</b> · ${esc(r.applicant_name)}</span><span class="amt">${money(r.total, r.currency)}</span></div>
     <div class="sum">${esc(r.first_summary || '')}${r.item_count > 1 ? ` <span class="zh">+${r.item_count - 1}</span>` : ''}</div>
     <div class="meta">${statusPill(r.status, r.fwd_user_name)}<span>${(r.categories || [r.category]).filter(Boolean).map((k) => catName(k)).join(', ')}</span><span>${fmtD(r.created_at)}</span>${r.photo_count ? `<span>📷 ${r.photo_count}</span>` : ''}${r.has_warning ? `<span style="color:var(--warn)">⚠ ${L('данс', '账号提醒')}</span>` : ''}</div>
   </a>`).join('');
@@ -356,11 +360,11 @@ async function viewForm(editId) {
   const today = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Ulaanbaatar' }).slice(0, 10);
   const blank = () => ({ expense_date: '', summary: '', amount: '', has_ebarimt: null, no_receipt_reason: '', photos: [] });
   let uploading = 0;
-  let d = { category: '', items: [blank()], bank: '', account_name: '', account_no: '', note: '' };
+  let d = { category: '', currency: 'MNT', items: [blank()], bank: '', account_name: '', account_no: '', note: '' };
   if (editId) {
     const c = await api('GET', '/api/claims/' + editId);
     if (!c.can_edit) { toast(L('Засах боломжгүй', '不能修改')); return go(`#/c/${S.company}/claim/${editId}`); }
-    d = { category: c.category, items: c.items.map((i) => ({ category: i.category || '', expense_date: i.expense_date || '', summary: i.summary, amount: Number(i.amount), has_ebarimt: i.has_ebarimt, no_receipt_reason: i.no_receipt_reason || '', photos: i.photos || [] })), bank: c.bank, account_name: c.account_name, account_no: c.account_no, note: c.note || '', _last: c };
+    d = { category: c.category, currency: c.currency || 'MNT', items: c.items.map((i) => ({ category: i.category || '', expense_date: i.expense_date || '', summary: i.summary, amount: Number(i.amount), has_ebarimt: i.has_ebarimt, no_receipt_reason: i.no_receipt_reason || '', photos: i.photos || [] })), bank: c.bank, account_name: c.account_name, account_no: c.account_no, note: c.note || '', _last: c };
   }
   const saved = await api('GET', '/api/bank-accounts');
   const cats = co().categories;
@@ -372,9 +376,10 @@ async function viewForm(editId) {
       const who = rj.action === 'withdrawn' ? T('Та буцаан татсан', '您已撤回') : `${T('Буцаасан', '退回')}: <b>${esc(rj.user_name)}</b>`;
       return `<div class="alert ${rj.action === 'withdrawn' ? 'warn' : 'bad'}">${who}${rj.comment ? ' — ' + esc(rj.comment) : ''}<br><small>${T('Дахин илгээхэд эхнээс нь дахин батлагдана.', '重新提交后要从财务经理开始重新审批。')}</small></div>`; })() : ''}
     <div class="card"><h3>1. ${T('Зардлын задаргаа', '费用明细')}</h3>
+      <div id="curbox"></div>
       <div id="items"></div>
       <button type="button" class="btn light block" id="add">＋ ${T('Мөр нэмэх', '增加一笔')}</button>
-      <div class="total"><span>${T('Нийт дүн', '合计')}</span><b id="tot">0 ₮</b></div>
+      <div class="total"><span>${T('Нийт дүн', '合计')}</span><b id="tot"></b></div>
     </div>
     <div class="card"><h3>2. ${T('Хүлээн авах данс', '收款银行账户')}</h3>
       ${saved.length ? `<label class="f" style="margin-top:0">${T('Өмнө ашигласан данс — сонгох', '以前用过的账号，点击选择')}</label>
@@ -406,7 +411,7 @@ async function viewForm(editId) {
       <label class="f">${T('Хураангуй', '摘要')}</label><input type="text" data-k="summary" value="${esc(it.summary)}" placeholder="${L('Юунд зарцуулсан', '用途说明')}">
       <div class="row">
         <div><label class="f">${T('Зардал гарсан огноо', '费用产生日期')}</label><input type="date" data-k="expense_date" max="${today()}" value="${esc(it.expense_date)}"></div>
-        <div><label class="f">${T('Дүн (₮)', '金额 (₮)')}</label><input type="number" data-k="amount" inputmode="decimal" min="0" step="0.01" value="${esc(it.amount)}"></div>
+        <div><label class="f">${T(`Дүн (${curSym(d.currency)})`, `金额 (${curSym(d.currency)})`)}</label><input type="number" data-k="amount" inputmode="decimal" min="0" step="0.01" value="${esc(it.amount)}"></div>
       </div>
       <label class="f">${T('И-баримт (ebarimt) байгаа юу?', '是否有 ebarimt 电子发票？')}</label>
       <div class="seg small"><button type="button" data-eb="1" class="${it.has_ebarimt === true ? 'on' : ''}">✓ ${T('Тийм', '有')}</button><button type="button" data-eb="0" class="${it.has_ebarimt === false ? 'on no' : ''}">✕ ${T('Үгүй', '没有')}</button></div>
@@ -439,7 +444,13 @@ async function viewForm(editId) {
     });
     calc();
   };
-  const calc = () => { document.getElementById('tot').textContent = money(d.items.reduce((s, it) => s + (Number(it.amount) || 0), 0)); };
+  const calc = () => { document.getElementById('tot').textContent = money(d.items.reduce((s, it) => s + (Number(it.amount) || 0), 0), d.currency); };
+  const renderCur = () => {
+    const box = document.getElementById('curbox');
+    box.innerHTML = curSeg(d.currency);
+    box.querySelectorAll('[data-cur]').forEach((b) => b.onclick = () => { d.currency = b.dataset.cur; renderCur(); renderItems(); });
+  };
+  renderCur();
   renderItems();
 
   document.getElementById('add').onclick = () => { d.items.push({ ...blank(), category: d.items.length ? d.items[d.items.length - 1].category : '' }); renderItems(); const all = document.querySelectorAll('.item [data-k=summary]'); all[all.length - 1].focus(); };
@@ -468,7 +479,7 @@ async function viewForm(editId) {
   if (d.account_no) check();
 
   const submit = async (confirm) => {
-    const body = { company: S.company, items: d.items.map((it) => ({ category: it.category, expense_date: it.expense_date, summary: it.summary, amount: Number(it.amount), has_ebarimt: it.has_ebarimt, no_receipt_reason: it.no_receipt_reason, photo_ids: it.photos })),
+    const body = { company: S.company, currency: d.currency, items: d.items.map((it) => ({ category: it.category, expense_date: it.expense_date, summary: it.summary, amount: Number(it.amount), has_ebarimt: it.has_ebarimt, no_receipt_reason: it.no_receipt_reason, photo_ids: it.photos })),
       bank: bank.value, account_name: an.value, account_no: ano.value, note: document.getElementById('note').value, confirm_warning: !!confirm };
     if (body.items.some((it) => it.has_ebarimt === null)) body.items = body.items.map((it) => ({ ...it, has_ebarimt: it.has_ebarimt === null ? undefined : it.has_ebarimt }));
     if (uploading > 0) { toast(L('Зураг хуулж байна, түр хүлээнэ үү', '照片还在上传，请稍等')); return; }
@@ -562,13 +573,13 @@ async function viewClaim(id) {
         <dt>${T('Хүсэлт гаргагч', '申请人')}</dt><dd>${esc(c.applicant_name)}</dd>
         <dt>${T('Огноо', '日期')}</dt><dd>${fmtDT(c.created_at)}</dd>
         ${hasCats ? `<dt>${T('Ангилал', '费用归属')}</dt><dd>${[...new Set(c.items.map((i) => i.category || c.category))].map((k) => catName(k, c.company)).join('<br>')}</dd>` : ''}
-        <dt>${T('Нийт дүн', '合计')}</dt><dd style="font-size:18px;color:var(--c)"><b>${money(c.total)}</b></dd>
+        <dt>${T('Нийт дүн', '合计')}</dt><dd style="font-size:18px;color:var(--c)"><b>${money(c.total, c.currency)}</b></dd>
       </dl>
     </div>
     <div class="card"><h3>${T('Зардлын задаргаа', '费用明细')}</h3>
       <table class="items"><tr><th>№</th><th>${T('Огноо', '日期')}</th><th>${T('Хураангуй', '摘要')}</th><th>ebarimt</th><th class="r">${T('Дүн', '金额')}</th></tr>
-      ${c.items.map((i) => `<tr><td>${i.seq}</td><td style="white-space:nowrap">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}${hasCats ? `<div style="font-size:12px;color:var(--c)">${catName(i.category || c.category, c.company)}</div>` : ''}${!i.has_ebarimt ? `<div class="zh" style="margin:0;color:var(--warn)">${T('Шалтгаан', '原因')}: ${esc(i.no_receipt_reason)}</div>` : ''}</td><td>${i.has_ebarimt ? '✓ ' + T('Тийм', '有') : '<span style="color:var(--warn)">✕ ' + T('Үгүй', '无') + '</span>'}</td><td class="r">${money(i.amount)}</td></tr>${i.photos && i.photos.length ? `<tr class="phrow"><td></td><td colspan="4">${thumbs(i.photos, allPh)}</td></tr>` : ''}`).join('')}
-      <tr><td></td><td></td><td><b>${T('Нийт', '合计')}</b></td><td></td><td class="r"><b>${money(c.total)}</b></td></tr></table>
+      ${c.items.map((i) => `<tr><td>${i.seq}</td><td style="white-space:nowrap">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}${hasCats ? `<div style="font-size:12px;color:var(--c)">${catName(i.category || c.category, c.company)}</div>` : ''}${!i.has_ebarimt ? `<div class="zh" style="margin:0;color:var(--warn)">${T('Шалтгаан', '原因')}: ${esc(i.no_receipt_reason)}</div>` : ''}</td><td>${i.has_ebarimt ? '✓ ' + T('Тийм', '有') : '<span style="color:var(--warn)">✕ ' + T('Үгүй', '无') + '</span>'}</td><td class="r">${money(i.amount, c.currency)}</td></tr>${i.photos && i.photos.length ? `<tr class="phrow"><td></td><td colspan="4">${thumbs(i.photos, allPh)}</td></tr>` : ''}`).join('')}
+      <tr><td></td><td></td><td><b>${T('Нийт', '合计')}</b></td><td></td><td class="r"><b>${money(c.total, c.currency)}</b></td></tr></table>
       ${c.note ? `<p><b>${T('Тайлбар', '备注')}:</b> ${esc(c.note)}</p>` : ''}
     </div>
     <div class="card"><h3>${T('Хүлээн авах данс', '收款账户')}</h3>
@@ -603,7 +614,7 @@ async function viewClaim(id) {
   const doAct = async (kind) => {
     const comment = document.getElementById('cm').value.trim();
     if (kind === 'reject' && !comment) { toast(L('Буцаах шалтгаанаа бичнэ үү', '请填写退回原因')); document.getElementById('cm').focus(); return; }
-    const label = kind === 'reject' ? L('Буцаах уу?', '确定退回？', ' / ') : (c.fwd_user_id ? L('Батлах уу?', '确定同意？', ' / ') : isCashier ? L(`Төлсөн гэж баталгаажуулах уу? ${money(c.total)}`, `确认已付款 ${money(c.total)}？`, ' / ') : L(curStep.btn_mn + '?', curStep.btn_zh + '？', ' / '));
+    const label = kind === 'reject' ? L('Буцаах уу?', '确定退回？', ' / ') : (c.fwd_user_id ? L('Батлах уу?', '确定同意？', ' / ') : isCashier ? L(`Төлсөн гэж баталгаажуулах уу? ${money(c.total, c.currency)}`, `确认已付款 ${money(c.total, c.currency)}？`, ' / ') : L(curStep.btn_mn + '?', curStep.btn_zh + '？', ' / '));
     if (!confirm(label)) return;
     try { await api('POST', `/api/claims/${c.id}/${kind}`, { comment }); toast('✓'); viewClaim(id); } catch (er) { toast(er.message, 4000); }
   };
@@ -648,13 +659,13 @@ async function viewPrint(id) {
     <h1>ЗАРДАЛ НӨХӨН ОЛГОХ ХУУДАС<span class="zh">费 用 报 销 单</span></h1>
     <div class="hdr"><span>Дугаар<span class="zh">单号</span>: <b>${esc(c.claim_no)}</b></span><span>Хүсэлт гаргасан<span class="zh">申请日期</span>: <b>${fmtD(c.created_at)}</b></span><span>Төлөв<span class="zh">状态</span>: <b>${st.mn} ${Z(st.zh)}</b></span></div>
     <table>
-      <tr><td class="lbl">Хүсэлт гаргагч<span class="zh">申请人</span></td><td><b>${esc(c.applicant_name)}</b></td><td class="lbl">Нийт дүн<span class="zh">合计</span></td><td><b>${money(c.total)}</b></td></tr>
+      <tr><td class="lbl">Хүсэлт гаргагч<span class="zh">申请人</span></td><td><b>${esc(c.applicant_name)}</b></td><td class="lbl">Нийт дүн<span class="zh">合计</span></td><td><b>${money(c.total, c.currency)}</b></td></tr>
     </table>
     <div class="sec">Зардлын задаргаа<span class="zh">费用明细</span></div>
     <table>
-      <tr><th style="width:5%">№</th><th style="width:11%">Зардлын огноо<br><span class="zh">费用日期</span></th>${hasCats ? `<th style="width:17%">Ангилал<br><span class="zh">费用归属</span></th>` : ''}<th>Хураангуй<span class="zh">摘要</span></th><th style="width:11%">И-баримт<br>ebarimt</th><th style="width:20%">Баримтгүй шалтгаан<br><span class="zh">无发票原因</span></th><th style="width:15%">Дүн<span class="zh">金额</span> (₮)</th></tr>
+      <tr><th style="width:5%">№</th><th style="width:11%">Зардлын огноо<br><span class="zh">费用日期</span></th>${hasCats ? `<th style="width:17%">Ангилал<br><span class="zh">费用归属</span></th>` : ''}<th>Хураангуй<span class="zh">摘要</span></th><th style="width:11%">И-баримт<br>ebarimt</th><th style="width:20%">Баримтгүй шалтгаан<br><span class="zh">无发票原因</span></th><th style="width:15%">Дүн<span class="zh">金额</span> (${curSym(c.currency)})</th></tr>
       ${c.items.map((i) => `<tr><td class="c">${i.seq}</td><td class="c" style="white-space:nowrap">${esc(i.expense_date || '—')}</td>${hasCats ? `<td>${esc(catOf(i.category || c.category).mn)}${Z(esc(catOf(i.category || c.category).zh))}</td>` : ''}<td>${esc(i.summary)}</td><td class="c">${i.has_ebarimt ? 'Тийм<span class="zh">有</span>' : 'Үгүй<span class="zh">无</span>'}</td><td>${esc(i.no_receipt_reason || '')}</td><td class="r">${Number(i.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}</td></tr>`).join('')}
-      <tr class="tot"><td colspan="${hasCats ? 6 : 5}" class="r">Нийт дүн<span class="zh">合计</span></td><td class="r">${money(c.total)}</td></tr>
+      <tr class="tot"><td colspan="${hasCats ? 6 : 5}" class="r">Нийт дүн<span class="zh">合计</span></td><td class="r">${money(c.total, c.currency)}</td></tr>
     </table>
     ${c.note ? `<div style="margin-top:5px">Тайлбар<span class="zh">备注</span>: ${esc(c.note)}</div>` : ''}
     <div class="sec">Хүлээн авах данс<span class="zh">收款账户</span></div>
@@ -673,7 +684,7 @@ async function viewPrint(id) {
     <div class="foot"><span>Хэвлэсэн<span class="zh">打印时间</span>: ${fmtDT(new Date())}</span><span>${esc(c.claim_no)}</span></div>
   </div>
   ${hasPh ? `<div class="sheet photos-sheet"><div class="sec" style="margin-top:0">Хавсралт зураг<span class="zh">附件照片</span> — ${esc(c.claim_no)}</div>
-    <div class="pgrid">${c.items.flatMap((i) => (i.photos || []).map((pid) => `<figure><img src="/api/photos/${pid}" alt=""><figcaption>#${i.seq} ${esc(i.expense_date || '')} ${esc(i.summary)} — ${money(i.amount)}</figcaption></figure>`)).join('')}</div></div>` : ''}`;
+    <div class="pgrid">${c.items.flatMap((i) => (i.photos || []).map((pid) => `<figure><img src="/api/photos/${pid}" alt=""><figcaption>#${i.seq} ${esc(i.expense_date || '')} ${esc(i.summary)} — ${money(i.amount, c.currency)}</figcaption></figure>`)).join('')}</div></div>` : ''}`;
   const pph = document.getElementById('pph');
   if (pph) pph.onchange = () => document.body.classList.toggle('noph', !pph.checked);
   document.body.classList.remove('noph');
@@ -815,7 +826,7 @@ async function viewReqList(type) {
     const el = document.getElementById('list'); if (!el) return;
     if (!rows.length) { el.innerHTML = `<div class="empty">${tab === 'todo' ? T('Батлах хүсэлт алга', '暂无待审批') : T('Хүсэлт алга', '暂无记录')}</div>`; return; }
     el.innerHTML = rows.map((r) => `<a class="claim" href="#/c/${S.company}/req/${r.id}">
-      <div class="l1"><span><b>${esc(r.req_no)}</b> · ${esc(r.applicant_name)}</span>${Number(r.total) ? `<span class="amt">${money(r.total)}</span>` : ''}</div>
+      <div class="l1"><span><b>${esc(r.req_no)}</b> · ${esc(r.applicant_name)}</span>${Number(r.total) ? `<span class="amt">${money(r.total, r.currency)}</span>` : ''}</div>
       <div class="sum">${esc(r.first || '')}${r.item_count > 1 ? ` <span class="zh">+${r.item_count - 1}</span>` : ''}${r.receiver ? ` <span class="zh">→ ${esc(r.receiver)}</span>` : ''}</div>
       <div class="meta">${reqStatus({ ...r, type })}${r.origin ? `<span>${r.origin === 'MN' ? '🇲🇳' : '🌏'} ${originTxt(r.origin)}</span>` : ''}<span>${fmtD(r.created_at)}</span>${r.photo_count ? `<span>📷 ${r.photo_count}</span>` : ''}</div>
     </a>`).join('');
@@ -838,10 +849,10 @@ async function viewReqForm(type, editId) {
   if (editId) {
     last = await api('GET', '/api/requests/' + editId);
     if (!last.can_edit) { toast(L('Засах боломжгүй', '不能修改')); return go(`#/c/${S.company}/req/${editId}`); }
-    d = JSON.parse(JSON.stringify(last.data)); photos = last.photos.slice();
+    d = JSON.parse(JSON.stringify(last.data)); d.currency = d.currency || 'MNT'; photos = last.photos.slice();
     (d.items || []).forEach((it) => { ['qty', 'price'].forEach((k) => { if (it[k] == null) it[k] = ''; }); if (type === 'OUT') { const p = prods.find((x) => x.code === it.product); if (p && !p.free) it.name = ''; } });
   } else {
-    d = type === 'OTH' ? { title: '', content: '', amount: '' } : type === 'OUT' ? { items: [blankItem()], receiver: '', purpose: '', note: '' } : { items: [blankItem()], origin: '', country: '', supplier: '', reason: '', need_date: '', note: '' };
+    d = type === 'OTH' ? { currency: 'MNT', title: '', content: '', amount: '' } : type === 'OUT' ? { currency: 'MNT', items: [blankItem()], receiver: '', purpose: '', note: '' } : { currency: 'MNT', items: [blankItem()], origin: '', country: '', supplier: '', reason: '', need_date: '', note: '' };
   }
   const rj = last ? last.history.filter((h) => h.action === 'rejected' || h.action === 'withdrawn').pop() : null;
   $app.innerHTML = `${topBar(`#/c/${S.company}/r/${type}`)}<div class="wrap">
@@ -867,8 +878,8 @@ async function viewReqForm(type, editId) {
         <div><label class="f">${T('Нэгж', '单位')}</label>${unitTxt ? `<input type="text" value="${esc(unitTxt)}" disabled>` : `<input type="text" data-k="unit" value="${esc(it.unit)}" placeholder="${L('кг, ширхэг…', 'kg、个…')}">`}</div>
       </div>
       <div class="row">
-        <div><label class="f">${type === 'PUR' ? T('Төсөвт үнэ (₮)', '预估单价 (₮)') : T('Нэгжийн үнэ (₮)', '单价 (₮)')} <span class="zh">${T('заавал биш', '选填')}</span></label><input type="number" data-k="price" inputmode="decimal" min="0" step="any" value="${esc(it.price)}"></div>
-        <div><label class="f">${T('Дүн', '金额')}</label><input type="text" class="amtv" value="${amt ? money(amt) : ''}" disabled></div>
+        <div><label class="f">${type === 'PUR' ? T(`Төсөвт үнэ (${curSym(d.currency)})`, `预估单价 (${curSym(d.currency)})`) : T(`Нэгжийн үнэ (${curSym(d.currency)})`, `单价 (${curSym(d.currency)})`)} <span class="zh">${T('заавал биш', '选填')}</span></label><input type="number" data-k="price" inputmode="decimal" min="0" step="any" value="${esc(it.price)}"></div>
+        <div><label class="f">${T('Дүн', '金额')}</label><input type="text" class="amtv" value="${amt ? money(amt, d.currency) : ''}" disabled></div>
       </div>
     </div>`;
   }).join('') + `<button type="button" class="btn light block" id="add">＋ ${T('Мөр нэмэх', '增加一行')}</button><div class="total"><span>${T('Нийт дүн', '合计')}</span><b id="tot"></b></div>`;
@@ -877,12 +888,13 @@ async function viewReqForm(type, editId) {
     const box = document.getElementById('rform');
     if (type === 'OTH') {
       box.innerHTML = `<div class="card">
-        <label class="f" style="margin-top:0">${T('Гарчиг', '标题')}</label><input type="text" data-f="title" value="${esc(d.title)}">
+        ${curSeg(d.currency)}
+        <label class="f">${T('Гарчиг', '标题')}</label><input type="text" data-f="title" value="${esc(d.title)}">
         <label class="f">${T('Агуулга', '内容 / 事由')}</label><textarea data-f="content" style="min-height:140px">${esc(d.content)}</textarea>
-        <label class="f">${T('Дүн (₮)', '金额 (₮)')} <span class="zh">${T('заавал биш', '选填')}</span></label><input type="number" data-f="amount" inputmode="decimal" value="${esc(d.amount ?? '')}">
+        <label class="f">${T(`Дүн (${curSym(d.currency)})`, `金额 (${curSym(d.currency)})`)} <span class="zh">${T('заавал биш', '选填')}</span></label><input type="number" data-f="amount" inputmode="decimal" value="${esc(d.amount ?? '')}">
       </div>`;
     } else if (type === 'OUT') {
-      box.innerHTML = `<div class="card"><h3>1. ${T('Гаргах бараа', '出库物品')}</h3>${itemsHtml()}</div>
+      box.innerHTML = `<div class="card"><h3>1. ${T('Гаргах бараа', '出库物品')}</h3>${curSeg(d.currency)}${itemsHtml()}</div>
         <div class="card"><h3>2. ${T('Хүлээн авагч, зориулалт', '领用人 / 客户、用途')}</h3>
           <label class="f" style="margin-top:0">${T('Хүлээн авагч / үйлчлүүлэгч', '领用人 / 客户')}</label><input type="text" data-f="receiver" value="${esc(d.receiver)}">
           <label class="f">${T('Зориулалт', '出库用途')}</label>
@@ -896,7 +908,7 @@ async function viewReqForm(type, editId) {
           ${d.origin === 'OTHER' ? `<label class="f">${T('Улсын нэр', '国家名称')}</label><input type="text" data-f="country" value="${esc(d.country)}">` : ''}
           ${o && o.foreign ? `<div class="alert warn">🌏 ${T('Гадаадаас худалдан авах тул эх компани (Bagana) мөн батална.', '国外采购：财务经理、执行经理之后，还需要母公司 Bagana 审批。')}</div>` : ''}
         </div>
-        <div class="card"><h3>2. ${T('Худалдан авах бараа', '采购物品')}</h3>${itemsHtml()}</div>
+        <div class="card"><h3>2. ${T('Худалдан авах бараа', '采购物品')}</h3>${curSeg(d.currency)}${itemsHtml()}</div>
         <div class="card"><h3>3. ${T('Дэлгэрэнгүй', '详细信息')}</h3>
           <label class="f" style="margin-top:0">${T('Худалдан авах шалтгаан', '采购原因 / 用途')}</label><textarea data-f="reason">${esc(d.reason)}</textarea>
           <label class="f">${T('Нийлүүлэгч', '供应商')} <span class="zh">${T('заавал биш', '选填')}</span></label><input type="text" data-f="supplier" value="${esc(d.supplier)}">
@@ -905,6 +917,7 @@ async function viewReqForm(type, editId) {
         </div>`;
     }
     box.querySelectorAll('[data-f]').forEach((el) => el.oninput = () => { d[el.dataset.f] = el.value; });
+    box.querySelectorAll('[data-cur]').forEach((b) => b.onclick = () => { d.currency = b.dataset.cur; render(); });
     box.querySelectorAll('[data-pur]').forEach((b) => b.onclick = () => { d.purpose = b.dataset.pur; render(); });
     box.querySelectorAll('[data-org]').forEach((b) => b.onclick = () => { d.origin = b.dataset.org; render(); });
     box.querySelectorAll('.item').forEach((el) => {
@@ -914,7 +927,7 @@ async function viewReqForm(type, editId) {
         if (k === 'product') inp.onchange = () => { d.items[i].product = inp.value; render(); };
         else inp.oninput = () => {
           d.items[i][k] = inp.value;
-          if (k === 'qty' || k === 'price') { const a = (Number(d.items[i].qty) || 0) * (Number(d.items[i].price) || 0); el.querySelector('.amtv').value = a ? money(a) : ''; calc(); }
+          if (k === 'qty' || k === 'price') { const a = (Number(d.items[i].qty) || 0) * (Number(d.items[i].price) || 0); el.querySelector('.amtv').value = a ? money(a, d.currency) : ''; calc(); }
         };
       });
       const del = el.querySelector('[data-del]'); if (del) del.onclick = () => { d.items.splice(i, 1); render(); };
@@ -923,7 +936,7 @@ async function viewReqForm(type, editId) {
     if (add) add.onclick = () => { d.items.push(blankItem()); render(); };
     calc();
   };
-  const calc = () => { const el = document.getElementById('tot'); if (el) el.textContent = money(d.items.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.price) || 0), 0)); };
+  const calc = () => { const el = document.getElementById('tot'); if (el) el.textContent = money(d.items.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.price) || 0), 0), d.currency); };
   const renderPh = () => {
     const el = document.getElementById('rph');
     el.innerHTML = `<div class="thumbs">${photos.map((id, k) => `<div class="th"><img src="/api/photos/${id}" data-pv="${k}" alt=""><button type="button" data-rmp="${k}">✕</button></div>`).join('')}
@@ -961,11 +974,12 @@ async function viewReqForm(type, editId) {
 // ================== 出库 / 采购 / 其他：详情与审批 ==================
 function reqBody(r) {
   const d = r.data, t = r.type;
+  const money_ = (n) => money(n, d.currency);
   const purpose = (code) => { const x = S.meta.purposes.find((p) => p.code === code); return x ? T(x.mn, x.zh) : ''; };
-  if (t === 'OTH') return `<div class="card"><h3>${esc(d.title)}</h3><div style="white-space:pre-wrap">${esc(d.content)}</div>${d.amount != null ? `<p><b>${T('Дүн', '金额')}:</b> ${money(d.amount)}</p>` : ''}</div>`;
+  if (t === 'OTH') return `<div class="card"><h3>${esc(d.title)}</h3><div style="white-space:pre-wrap">${esc(d.content)}</div>${d.amount != null ? `<p><b>${T('Дүн', '金额')}:</b> ${money_(d.amount)}</p>` : ''}</div>`;
   const items = `<table class="items"><tr><th>№</th><th>${T('Бараа', '物品')}</th><th class="r">${T('Тоо', '数量')}</th><th class="r">${T('Дүн', '金额')}</th></tr>
-    ${d.items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(tr(it.name))}${it.spec ? `<div style="font-size:12.5px;color:var(--muted)">${esc(it.spec)}</div>` : ''}</td><td class="r">${Number(it.qty).toLocaleString('en-US')}<div style="font-size:12px;color:var(--muted)">${esc(tr(it.unit))}</div></td><td class="r">${it.amount != null ? money(it.amount) : '—'}${it.price != null ? `<div style="font-size:12px;color:var(--muted)">@ ${money(it.price)}</div>` : ''}</td></tr>`).join('')}
-    ${Number(r.total) ? `<tr><td></td><td><b>${T('Нийт', '合计')}</b></td><td></td><td class="r"><b>${money(r.total)}</b></td></tr>` : ''}</table>`;
+    ${d.items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(tr(it.name))}${it.spec ? `<div style="font-size:12.5px;color:var(--muted)">${esc(it.spec)}</div>` : ''}</td><td class="r">${Number(it.qty).toLocaleString('en-US')}<div style="font-size:12px;color:var(--muted)">${esc(tr(it.unit))}</div></td><td class="r">${it.amount != null ? money_(it.amount) : '—'}${it.price != null ? `<div style="font-size:12px;color:var(--muted)">@ ${money_(it.price)}</div>` : ''}</td></tr>`).join('')}
+    ${Number(r.total) ? `<tr><td></td><td><b>${T('Нийт', '合计')}</b></td><td></td><td class="r"><b>${money_(r.total)}</b></td></tr>` : ''}</table>`;
   if (t === 'OUT') return `<div class="card"><h3>${T('Гаргах бараа', '出库物品')}</h3>${items}</div>
     <div class="card"><dl class="kv"><dt>${T('Хүлээн авагч', '领用人/客户')}</dt><dd>${esc(d.receiver)}</dd><dt>${T('Зориулалт', '用途')}</dt><dd>${purpose(d.purpose)}</dd>${d.note ? `<dt>${T('Тайлбар', '备注')}</dt><dd>${esc(d.note)}</dd>` : ''}</dl></div>`;
   const o = S.meta.origins.find((x) => x.code === d.origin) || {};
@@ -988,7 +1002,7 @@ async function viewReq(id) {
         <dt>${T('Төрөл', '类型')}</dt><dd>${T(t.mn, t.zh)}</dd>
         <dt>${T('Хүсэлт гаргагч', '申请人')}</dt><dd>${esc(r.applicant_name)}</dd>
         <dt>${T('Огноо', '日期')}</dt><dd>${fmtDT(r.created_at)}</dd>
-        ${Number(r.total) ? `<dt>${T('Нийт дүн', '合计')}</dt><dd style="font-size:18px;color:var(--c)"><b>${money(r.total)}</b></dd>` : ''}
+        ${Number(r.total) ? `<dt>${T('Нийт дүн', '合计')}</dt><dd style="font-size:18px;color:var(--c)"><b>${money(r.total, r.data.currency)}</b></dd>` : ''}
       </dl>
     </div>
     ${reqBody(r)}
@@ -1054,9 +1068,9 @@ async function viewReqPrint(id) {
     return `<span class="stamp">${s.stamp}</span><br>${s.done_mn}<span class="zh">${s.done_zh}</span>`;
   };
   const items = d.items ? `<div class="sec">${r.type === 'OUT' ? 'Гаргах бараа<span class="zh">出库物品</span>' : 'Худалдан авах бараа<span class="zh">采购物品</span>'}</div>
-    <table><tr><th style="width:5%">№</th><th>Бараа<span class="zh">物品</span></th><th style="width:20%">Үзүүлэлт<span class="zh">规格</span></th><th style="width:14%">Тоо<span class="zh">数量</span></th><th style="width:13%">Үнэ<span class="zh">单价</span></th><th style="width:15%">Дүн<span class="zh">金额</span> (₮)</th></tr>
+    <table><tr><th style="width:5%">№</th><th>Бараа<span class="zh">物品</span></th><th style="width:20%">Үзүүлэлт<span class="zh">规格</span></th><th style="width:14%">Тоо<span class="zh">数量</span></th><th style="width:13%">Үнэ<span class="zh">单价</span></th><th style="width:15%">Дүн<span class="zh">金额</span> (${curSym(d.currency)})</th></tr>
     ${d.items.map((it, i) => `<tr><td class="c">${i + 1}</td><td>${two(it.name)}</td><td>${esc(it.spec || '')}</td><td class="r">${Number(it.qty).toLocaleString('en-US')} ${two(it.unit)}</td><td class="r">${it.price != null ? Number(it.price).toLocaleString('en-US') : ''}</td><td class="r">${it.amount != null ? Number(it.amount).toLocaleString('en-US') : ''}</td></tr>`).join('')}
-    ${Number(r.total) ? `<tr class="tot"><td colspan="5" class="r">Нийт дүн<span class="zh">合计</span></td><td class="r">${money(r.total)}</td></tr>` : ''}</table>` : '';
+    ${Number(r.total) ? `<tr class="tot"><td colspan="5" class="r">Нийт дүн<span class="zh">合计</span></td><td class="r">${money(r.total, d.currency)}</td></tr>` : ''}</table>` : '';
   $app.innerHTML = `<div class="print-bar"><button class="btn ghost" data-go="#/c/${r.company}/req/${r.id}">‹ ${T('Буцах', '返回')}</button><button class="btn" id="pr">🖨 ${T('Хэвлэх / PDF хадгалах', '打印 / 存为 PDF')}</button></div>
   <div class="sheet">
     <div class="co-name">${esc(comp.mn)}</div>
@@ -1071,7 +1085,7 @@ async function viewReqPrint(id) {
         <tr><td class="lbl">Шалтгаан<span class="zh">采购原因</span></td><td colspan="3" style="white-space:pre-wrap">${esc(d.reason)}${d.need_date ? `<br>Хэрэгтэй огноо<span class="zh">需要日期</span>: ${esc(d.need_date)}` : ''}${d.note ? `<br>${esc(d.note)}` : ''}</td></tr>` : ''}
       ${r.type === 'OTH' ? `<td class="lbl">Гарчиг<span class="zh">标题</span></td><td><b>${esc(d.title)}</b></td></tr>
         <tr><td class="lbl">Агуулга<span class="zh">内容</span></td><td colspan="3" style="white-space:pre-wrap">${esc(d.content)}</td></tr>
-        ${d.amount != null ? `<tr><td class="lbl">Дүн<span class="zh">金额</span></td><td colspan="3">${money(d.amount)}</td></tr>` : ''}` : ''}
+        ${d.amount != null ? `<tr><td class="lbl">Дүн<span class="zh">金额</span></td><td colspan="3">${money(d.amount, d.currency)}</td></tr>` : ''}` : ''}
     </table>
     ${items}
     <div class="sec">Батлалт<span class="zh">审批</span></div>
