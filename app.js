@@ -65,6 +65,10 @@ const isViewer = (c = S.company) => myRoles(c).includes('viewer');
 const canSeeAll = (c = S.company) => S.me.is_admin || isViewer(c) || isApprover(c);
 const myCompanies = () => Object.keys(S.meta.companies).filter((c) => S.me.is_admin || myRoles(c).length);
 const catName = (code, c = S.company) => { const x = S.meta.companies[c].categories.find((k) => k.code === code); return x ? T(esc(x.mn), esc(x.zh)) : esc(code); };
+// 凭证类型显示（旧单子没有勾选记录时，显示原来的「有/无 ebarimt」）
+const docLabels = (i) => i.doc_types && i.doc_types.length
+  ? i.doc_types.map((k) => { const d = S.meta.doc_types.find((x) => x.code === k); return d ? T(esc(d.mn), esc(d.zh)) : esc(k); }).join('<br>')
+  : (i.has_ebarimt ? T('И-баримт', '有 ebarimt') : `<span style="color:var(--warn)">${T('Баримтгүй', '无发票')}</span>`);
 const statusPill = (s, fwd) => fwd ? `<span class="pill pending_exec">↪ ${esc(fwd)} · ${L('хянаж байна', '审批中（转发）')}</span>`
   : `<span class="pill ${s}">${L((S.meta.status[s] || { mn: s }).mn, (S.meta.status[s] || { zh: '' }).zh)}</span>`;
 
@@ -366,13 +370,13 @@ const thumbs = (ids, all) => ids.length ? `<div class="thumbs">${ids.map((id) =>
 async function viewForm(editId) {
   setTheme();
   const today = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Ulaanbaatar' }).slice(0, 10);
-  const blank = () => ({ expense_date: '', summary: '', amount: '', has_ebarimt: null, no_receipt_reason: '', photos: [] });
+  const blank = () => ({ expense_date: '', summary: '', amount: '', doc_types: [], no_receipt_reason: '', photos: [] });
   let uploading = 0;
   let d = { category: '', currency: 'MNT', items: [blank()], bank: '', account_name: '', account_no: '', note: '' };
   if (editId) {
     const c = await api('GET', '/api/claims/' + editId);
     if (!c.can_edit) { toast(L('Засах боломжгүй', '不能修改')); return go(`#/c/${S.company}/claim/${editId}`); }
-    d = { category: c.category, currency: c.currency || 'MNT', items: c.items.map((i) => ({ category: i.category || '', expense_date: i.expense_date || '', summary: i.summary, amount: Number(i.amount), has_ebarimt: i.has_ebarimt, no_receipt_reason: i.no_receipt_reason || '', photos: i.photos || [] })), bank: c.bank, account_name: c.account_name, account_no: c.account_no, note: c.note || '', _last: c };
+    d = { category: c.category, currency: c.currency || 'MNT', items: c.items.map((i) => ({ category: i.category || '', expense_date: i.expense_date || '', summary: i.summary, amount: Number(i.amount), doc_types: i.doc_types || [], no_receipt_reason: i.no_receipt_reason || '', photos: i.photos || [] })), bank: c.bank, account_name: c.account_name, account_no: c.account_no, note: c.note || '', _last: c };
   }
   const saved = await api('GET', '/api/bank-accounts');
   const cats = co().categories;
@@ -421,9 +425,9 @@ async function viewForm(editId) {
         <div><label class="f">${T('Зардал гарсан огноо', '费用产生日期')}</label><input type="date" data-k="expense_date" max="${today()}" value="${esc(it.expense_date)}"></div>
         <div><label class="f">${T(`Дүн (${curSym(d.currency)})`, `金额 (${curSym(d.currency)})`)}</label><input type="number" data-k="amount" inputmode="decimal" min="0" step="0.01" value="${esc(it.amount)}"></div>
       </div>
-      <label class="f">${T('И-баримт (ebarimt) байгаа юу?', '是否有 ebarimt 电子发票？')}</label>
-      <div class="seg small"><button type="button" data-eb="1" class="${it.has_ebarimt === true ? 'on' : ''}">✓ ${T('Тийм', '有')}</button><button type="button" data-eb="0" class="${it.has_ebarimt === false ? 'on no' : ''}">✕ ${T('Үгүй', '没有')}</button></div>
-      ${it.has_ebarimt === false ? `<label class="f">${T('Баримтгүй шалтгаан', '没有发票的原因')}</label><input type="text" data-k="no_receipt_reason" value="${esc(it.no_receipt_reason)}" placeholder="${L('Жишээ: хувь хүнээс худалдан авсан', '例：从个人处购买')}">` : ''}
+      <label class="f">${T('Баримтын төрөл', '凭证类型')} <span class="zh">${T('нэг буюу хэдийг сонгоно', '可多选，至少选一个')}</span></label>
+      <div class="docs">${S.meta.doc_types.map((x) => `<label class="ck doc ${it.doc_types.includes(x.code) ? 'on' : ''}"><input type="checkbox" data-doc="${x.code}" ${it.doc_types.includes(x.code) ? 'checked' : ''}>${esc(x.mn)}<span class="zh">${esc(x.zh)}</span></label>`).join('')}</div>
+      ${it.doc_types.includes('OTHER') ? `<label class="f">${T('Бусад баримтын тайлбар', '其他凭证说明')}</label><input type="text" data-k="no_receipt_reason" value="${esc(it.no_receipt_reason)}" placeholder="${L('Жишээ: гарын үсэгтэй баримт, баримтгүй (хувь хүн)', '例：手写收据、无票（个人）')}">` : ''}
       <label class="f">📷 ${T('Зураг (баримт, бараа г.м.)', '照片（发票、实物等）')} <span class="zh">${T('заавал биш', '选填')}</span></label>
       <div class="thumbs">${it.photos.map((id, k) => `<div class="th"><img src="/api/photos/${id}" data-pv="${k}" alt=""><button type="button" data-rmp="${k}">✕</button></div>`).join('')}
         ${it._up ? `<div class="th add">⏳ ${it._up}</div>` : ''}
@@ -446,7 +450,12 @@ async function viewForm(editId) {
           uploading--; it._up--; renderItems();
         }
       };
-      el.querySelectorAll('[data-eb]').forEach((b) => b.onclick = () => { d.items[i].has_ebarimt = b.dataset.eb === '1'; renderItems(); if (!d.items[i].has_ebarimt) { const r = document.querySelector(`.item[data-i="${i}"] [data-k=no_receipt_reason]`); if (r) r.focus(); } });
+      el.querySelectorAll('[data-doc]').forEach((cb) => cb.onchange = () => {
+        const it = d.items[i], k = cb.dataset.doc;
+        it.doc_types = cb.checked ? [...new Set([...it.doc_types, k])] : it.doc_types.filter((x) => x !== k);
+        renderItems();
+        if (k === 'OTHER' && cb.checked) { const r = document.querySelector(`.item[data-i="${i}"] [data-k=no_receipt_reason]`); if (r) r.focus(); }
+      });
       const del = el.querySelector('[data-del]');
       if (del) del.onclick = () => { d.items.splice(i, 1); renderItems(); };
     });
@@ -487,9 +496,8 @@ async function viewForm(editId) {
   if (d.account_no) check();
 
   const submit = async (confirm) => {
-    const body = { company: S.company, currency: d.currency, items: d.items.map((it) => ({ category: it.category, expense_date: it.expense_date, summary: it.summary, amount: Number(it.amount), has_ebarimt: it.has_ebarimt, no_receipt_reason: it.no_receipt_reason, photo_ids: it.photos })),
+    const body = { company: S.company, currency: d.currency, items: d.items.map((it) => ({ category: it.category, expense_date: it.expense_date, summary: it.summary, amount: Number(it.amount), doc_types: it.doc_types, no_receipt_reason: it.no_receipt_reason, photo_ids: it.photos })),
       bank: bank.value, account_name: an.value, account_no: ano.value, note: document.getElementById('note').value, confirm_warning: !!confirm };
-    if (body.items.some((it) => it.has_ebarimt === null)) body.items = body.items.map((it) => ({ ...it, has_ebarimt: it.has_ebarimt === null ? undefined : it.has_ebarimt }));
     if (uploading > 0) { toast(L('Зураг хуулж байна, түр хүлээнэ үү', '照片还在上传，请稍等')); return; }
     const btn = document.getElementById('submit'); btn.disabled = true;
     try {
@@ -614,9 +622,9 @@ async function viewClaim(id) {
       </dl>
     </div>
     <div class="card"><h3>${T('Зардлын задаргаа', '费用明细')}</h3>
-      <table class="items"><tr><th>№</th><th>${T('Огноо', '日期')}</th><th>${T('Хураангуй', '摘要')}</th><th>ebarimt</th><th class="r">${T('Дүн', '金额')}</th></tr>
-      ${c.items.map((i) => `<tr><td>${i.seq}</td><td style="white-space:nowrap">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}${hasCats ? `<div style="font-size:12px;color:var(--c)">${catName(i.category || c.category, c.company)}</div>` : ''}${!i.has_ebarimt ? `<div class="zh" style="margin:0;color:var(--warn)">${T('Шалтгаан', '原因')}: ${esc(i.no_receipt_reason)}</div>` : ''}</td><td>${i.has_ebarimt ? '✓ ' + T('Тийм', '有') : '<span style="color:var(--warn)">✕ ' + T('Үгүй', '无') + '</span>'}</td><td class="r">${money(i.amount, c.currency)}</td></tr>${i.photos && i.photos.length ? `<tr class="phrow"><td></td><td colspan="4">${thumbs(i.photos, allPh)}</td></tr>` : ''}`).join('')}
-      <tr><td></td><td></td><td><b>${T('Нийт', '合计')}</b></td><td></td><td class="r"><b>${money(c.total, c.currency)}</b></td></tr></table>
+      <table class="items"><tr><th>№</th><th>${T('Огноо', '日期')}</th><th>${T('Хураангуй', '摘要')}</th><th class="r">${T('Дүн', '金额')}</th></tr>
+      ${c.items.map((i) => `<tr><td>${i.seq}</td><td style="white-space:nowrap">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}${hasCats ? `<div style="font-size:12px;color:var(--c)">${catName(i.category || c.category, c.company)}</div>` : ''}<div style="font-size:12px;color:var(--muted)">🧾 ${docLabels(i).replace(/<br>/g, ', ')}</div>${i.no_receipt_reason ? `<div style="font-size:12px;color:var(--warn)">${T('Тайлбар', '说明')}: ${esc(i.no_receipt_reason)}</div>` : ''}</td><td class="r">${money(i.amount, c.currency)}</td></tr>${i.photos && i.photos.length ? `<tr class="phrow"><td></td><td colspan="3">${thumbs(i.photos, allPh)}</td></tr>` : ''}`).join('')}
+      <tr><td></td><td></td><td><b>${T('Нийт', '合计')}</b></td><td class="r"><b>${money(c.total, c.currency)}</b></td></tr></table>
       ${c.note ? `<p><b>${T('Тайлбар', '备注')}:</b> ${esc(c.note)}</p>` : ''}
     </div>
     <div class="card"><h3>${T('Хүлээн авах данс', '收款账户')}</h3>
@@ -707,9 +715,9 @@ async function viewPrint(id) {
     </table>
     <div class="sec">Зардлын задаргаа<span class="zh">费用明细</span></div>
     <table>
-      <tr><th style="width:5%">№</th><th style="width:11%">Зардлын огноо<br><span class="zh">费用日期</span></th>${hasCats ? `<th style="width:17%">Ангилал<br><span class="zh">费用归属</span></th>` : ''}<th>Хураангуй<span class="zh">摘要</span></th><th style="width:11%">И-баримт<br>ebarimt</th><th style="width:20%">Баримтгүй шалтгаан<br><span class="zh">无发票原因</span></th><th style="width:15%">Дүн<span class="zh">金额</span> (${curSym(c.currency)})</th></tr>
-      ${c.items.map((i) => `<tr><td class="c">${i.seq}</td><td class="c" style="white-space:nowrap">${esc(i.expense_date || '—')}</td>${hasCats ? `<td>${esc(catOf(i.category || c.category).mn)}${Z(esc(catOf(i.category || c.category).zh))}</td>` : ''}<td>${esc(i.summary)}</td><td class="c">${i.has_ebarimt ? 'Тийм<span class="zh">有</span>' : 'Үгүй<span class="zh">无</span>'}</td><td>${esc(i.no_receipt_reason || '')}</td><td class="r">${Number(i.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}</td></tr>`).join('')}
-      <tr class="tot"><td colspan="${hasCats ? 6 : 5}" class="r">Нийт дүн<span class="zh">合计</span></td><td class="r">${money(c.total, c.currency)}</td></tr>
+      <tr><th style="width:5%">№</th><th style="width:11%">Зардлын огноо<br><span class="zh">费用日期</span></th>${hasCats ? `<th style="width:17%">Ангилал<br><span class="zh">费用归属</span></th>` : ''}<th>Хураангуй<span class="zh">摘要</span></th><th style="width:24%">Баримтын төрөл<br><span class="zh">凭证类型</span></th><th style="width:15%">Дүн<span class="zh">金额</span> (${curSym(c.currency)})</th></tr>
+      ${c.items.map((i) => `<tr><td class="c">${i.seq}</td><td class="c" style="white-space:nowrap">${esc(i.expense_date || '—')}</td>${hasCats ? `<td>${esc(catOf(i.category || c.category).mn)}${Z(esc(catOf(i.category || c.category).zh))}</td>` : ''}<td>${esc(i.summary)}</td><td>${(i.doc_types && i.doc_types.length ? i.doc_types.map((k) => { const x = S.meta.doc_types.find((y) => y.code === k); return x ? x.mn + Z(x.zh) : k; }).join(', ') : (i.has_ebarimt ? 'И-баримт' + Z('有') : 'Баримтгүй' + Z('无')))}${i.no_receipt_reason ? `<br><small>${esc(i.no_receipt_reason)}</small>` : ''}</td><td class="r">${Number(i.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}</td></tr>`).join('')}
+      <tr class="tot"><td colspan="${hasCats ? 5 : 4}" class="r">Нийт дүн<span class="zh">合计</span></td><td class="r">${money(c.total, c.currency)}</td></tr>
     </table>
     ${c.note ? `<div style="margin-top:5px">Тайлбар<span class="zh">备注</span>: ${esc(c.note)}</div>` : ''}
     <div class="sec">Хүлээн авах данс<span class="zh">收款账户</span></div>

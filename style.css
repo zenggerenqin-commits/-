@@ -226,3 +226,9 @@ body.noph .photos-sheet { display: none; }
 .sharegrid #shs { grid-column: 1 / -1; flex-direction: column; }
 .sharegrid #shc { grid-column: 1 / -1; }
 .sharegrid a.btn { text-decoration: none; }
+
+/* 凭证类型勾选 */
+.docs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ck.doc { border: 1.5px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer; font-size: 13.5px; line-height: 1.3; }
+.ck.doc .zh { display: block; margin: 2px 0 0 26px; font-size: 12px; }
+.ck.doc.on { border-color: var(--c); background: var(--c-soft); }

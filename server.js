@@ -4,7 +4,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const cookieParser = require('cookie-parser');
 const { pool, init } = require('./db');
-const { CURRENCIES, COMPANIES, BANKS, STEPS, ROLES, STATUS, FINAL_STATUS, PAID_STATUSES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES } = require('./config');
+const { DOC_TYPES, CURRENCIES, COMPANIES, BANKS, STEPS, ROLES, STATUS, FINAL_STATUS, PAID_STATUSES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES } = require('./config');
 let reqApi = null; // 出库/采购/其他审批模块（下面挂载）
 const UNPAID_PENDING = ['pending_finance', 'pending_exec', 'pending_cashier'];
 
@@ -63,7 +63,7 @@ const adminOnly = (req, res, next) => (req.user.is_admin ? next() : err(res, 403
 
 // ---------- 基础数据 ----------
 app.get('/api/meta', (req, res) => res.json({ companies: COMPANIES, banks: BANKS, steps: STEPS, roles: ROLES, status: STATUS,
-  currencies: CURRENCIES, products: PRODUCTS, other_product: OTHER_PRODUCT, purposes: OUT_PURPOSES, origins: ORIGINS, req_types: REQ_TYPES }));
+  doc_types: DOC_TYPES, currencies: CURRENCIES, products: PRODUCTS, other_product: OTHER_PRODUCT, purposes: OUT_PURPOSES, origins: ORIGINS, req_types: REQ_TYPES }));
 
 // ---------- 登录 ----------
 const loginFails = new Map();
@@ -170,10 +170,14 @@ function validateClaim(b, company) {
     if (Date.parse(dt) > Date.now() + 36 * 3600e3) return `${n}-р мөр: ирээдүйн огноо оруулж болохгүй / 第 ${n} 行：费用日期不能是将来的日期`;
     const amt = Number(it.amount);
     if (!(amt > 0)) return `${n}-р мөр: дүн буруу / 第 ${n} 行：金额不正确`;
-    if (typeof it.has_ebarimt !== 'boolean') return `${n}-р мөр: И-баримт байгаа эсэхийг сонгоно уу / 第 ${n} 行：请选择是否有 ebarimt`;
+    const docs = Array.isArray(it.doc_types) ? [...new Set(it.doc_types)] : [];
+    if (!docs.length || !docs.every((x) => DOC_TYPES.some((d) => d.code === x))) return `${n}-р мөр: баримтын төрлийг сонгоно уу / 第 ${n} 行：请勾选凭证类型`;
+    it.doc_types = docs;
+    it.has_ebarimt = docs.includes('VAT') || docs.includes('EBARIMT');
+    if (docs.includes('OTHER') && !String(it.no_receipt_reason || '').trim()) return `${n}-р мөр: «Бусад» баримтыг тайлбарлана уу / 第 ${n} 行：选了「其他」请写说明`;
     if (it.photo_ids != null && (!Array.isArray(it.photo_ids) || it.photo_ids.length > 10 || !it.photo_ids.every((x) => Number.isInteger(x))))
       return `${n}-р мөр: зураг 10-аас ихгүй / 第 ${n} 行：照片最多 10 张`;
-    if (!it.has_ebarimt && !String(it.no_receipt_reason || '').trim()) return `${n}-р мөр: баримтгүй шалтгаанаа бичнэ үү / 第 ${n} 行：没有发票请说明原因`;
+    if (false) return `${n}-р мөр: баримтгүй шалтгаанаа бичнэ үү / 第 ${n} 行：没有发票请说明原因`;
   }
   return null;
 }
@@ -187,8 +191,8 @@ async function saveItems(client, claimId, items, userId) {
     const amt = Math.round(Number(it.amount) * 100) / 100;
     total += amt;
     await client.query(
-      'INSERT INTO claim_items (claim_id, seq, summary, amount, has_ebarimt, no_receipt_reason, expense_date, category) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-      [claimId, i + 1, String(it.summary).trim(), amt, it.has_ebarimt, it.has_ebarimt ? null : String(it.no_receipt_reason).trim(), it.expense_date, it.category]
+      'INSERT INTO claim_items (claim_id, seq, summary, amount, has_ebarimt, no_receipt_reason, expense_date, category, doc_types) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+      [claimId, i + 1, String(it.summary).trim(), amt, it.has_ebarimt, it.doc_types.includes('OTHER') ? String(it.no_receipt_reason).trim() : null, it.expense_date, it.category, it.doc_types]
     );
     if (Array.isArray(it.photo_ids) && it.photo_ids.length)
       await client.query('UPDATE photos SET claim_id=$1, item_seq=$2 WHERE id = ANY($3) AND user_id=$4 AND claim_id IS NULL', [claimId, i + 1, it.photo_ids, userId]);
@@ -216,7 +220,7 @@ async function canViewClaim(user, claim) {
 async function getClaim(id) {
   const c = await pool.query('SELECT * FROM claims WHERE id=$1', [id]);
   if (!c.rows[0]) return null;
-  const items = await pool.query("SELECT seq, summary, amount, has_ebarimt, no_receipt_reason, to_char(expense_date,'YYYY-MM-DD') AS expense_date, category FROM claim_items WHERE claim_id=$1 ORDER BY seq", [id]);
+  const items = await pool.query("SELECT seq, summary, amount, has_ebarimt, no_receipt_reason, doc_types, to_char(expense_date,'YYYY-MM-DD') AS expense_date, category FROM claim_items WHERE claim_id=$1 ORDER BY seq", [id]);
   const ph = await pool.query('SELECT id, item_seq FROM photos WHERE claim_id=$1 ORDER BY id', [id]);
   for (const it of items.rows) it.photos = ph.rows.filter((p) => p.item_seq === it.seq).map((p) => p.id);
   const hist = await pool.query('SELECT step, action, user_name, comment, created_at, fwd_after, target_name FROM approvals WHERE claim_id=$1 ORDER BY id', [id]);
@@ -533,15 +537,15 @@ app.get('/api/export.csv', auth, wrap(async (req, res) => {
   if (req.query.month) { params.push(req.query.month); extra = ` AND to_char(c.created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM')=$2`; }
   const r = await pool.query(
     `SELECT c.claim_no, to_char(c.created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM-DD') d, c.applicant_name, i.category, c.currency, i.seq, to_char(i.expense_date,'YYYY-MM-DD') ed, i.summary, i.amount,
-       i.has_ebarimt, i.no_receipt_reason, c.bank, c.account_name, c.account_no, c.status,
+       i.has_ebarimt, i.no_receipt_reason, i.doc_types, c.bank, c.account_name, c.account_no, c.status,
        to_char(c.paid_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM-DD') p
      FROM claims c JOIN claim_items i ON i.claim_id=c.id WHERE c.company=$1 ${extra} ORDER BY c.claim_no, i.seq`, params);
   const cat = Object.fromEntries(COMPANIES[company].categories.map((c) => [c.code, `${c.mn} ${c.zh}`]));
-  const head = ['Дугаар 单号', 'Огноо 日期', 'Хүсэлт гаргагч 申请人', 'Ангилал 费用归属', 'Валют 币种', '№', 'Зардлын огноо 费用日期', 'Хураангуй 摘要', 'Дүн 金额', 'И-баримт ebarimt', 'Баримтгүй шалтгаан 无发票原因', 'Банк 银行', 'Дансны нэр 户名', 'Дансны дугаар 账号', 'Төлөв 状态', 'Төлсөн огноо 付款日期'];
+  const head = ['Дугаар 单号', 'Огноо 日期', 'Хүсэлт гаргагч 申请人', 'Ангилал 费用归属', 'Валют 币种', '№', 'Зардлын огноо 费用日期', 'Хураангуй 摘要', 'Дүн 金额', 'Баримтын төрөл 凭证类型', 'Тайлбар 说明', 'Банк 银行', 'Дансны нэр 户名', 'Дансны дугаар 账号', 'Төлөв 状态', 'Төлсөн огноо 付款日期'];
   const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const lines = [head.map(q).join(',')];
   for (const x of r.rows) {
-    lines.push([x.claim_no, x.d, x.applicant_name, cat[x.category] || x.category, x.currency, x.seq, x.ed, x.summary, x.amount, x.has_ebarimt ? 'Тийм 有' : 'Үгүй 无', x.no_receipt_reason,
+    lines.push([x.claim_no, x.d, x.applicant_name, cat[x.category] || x.category, x.currency, x.seq, x.ed, x.summary, x.amount, x.doc_types ? x.doc_types.map((k) => { const d = DOC_TYPES.find((y) => y.code === k); return d ? `${d.mn} ${d.zh}` : k; }).join('; ') : (x.has_ebarimt ? 'И-баримт 有' : 'Баримтгүй 无'), x.no_receipt_reason,
       x.bank, x.account_name, "'" + x.account_no, `${STATUS[x.status].mn} ${STATUS[x.status].zh}`, x.p].map(q).join(','));
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');

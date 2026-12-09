@@ -174,10 +174,19 @@ function buildFlow(type, data) {
   return [STEP_EXEC];
 }
 
+// 费用凭证类型（可多选，至少选一个；选「其他」要写说明）
+const DOC_TYPES = [
+  { code: 'VAT', mn: 'НӨАТ-ийн падан', zh: '增值税发票' },
+  { code: 'EBARIMT', mn: 'Хувь хүний и-баримт', zh: '个人电子发票' },
+  { code: 'EXPENSE_SLIP', mn: 'Зарлагын падан', zh: '支出单' },
+  { code: 'INVOICE', mn: 'Нэхэмжлэхийн хуудас', zh: '催款单' },
+  { code: 'OTHER', mn: 'Бусад', zh: '其他' },
+];
+
 const CURRENCIES = [
   { code: 'MNT', sym: '₮', mn: 'Төгрөг', zh: '蒙图' },
   { code: 'CNY', sym: '¥', mn: 'Юань', zh: '人民币' },
   { code: 'USD', sym: '$', mn: 'Ам.доллар', zh: '美元' },
 ];
 
-module.exports = { CURRENCIES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES, buildFlow, COMPANIES, BANKS, STEPS, ROLES, STATUS, SEED_USERS, FINAL_STATUS, PAID_STATUSES, GW_ROLE_GRANTS };
+module.exports = { DOC_TYPES, CURRENCIES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES, buildFlow, COMPANIES, BANKS, STEPS, ROLES, STATUS, SEED_USERS, FINAL_STATUS, PAID_STATUSES, GW_ROLE_GRANTS };
