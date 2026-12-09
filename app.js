@@ -170,8 +170,7 @@ function viewRegister() {
       <label class="f">${T('Нэр (нэвтрэх нэр)', '姓名（以后用它登录）')}</label>
       <input type="text" id="rn" required autocapitalize="words" placeholder="${L('Жишээ: Болд', '例：Болд')}">
       <p class="zh" style="margin:4px 0 0">${T('Ижил нэртэй хүн байвал овгийн үсгийг нэмнэ (Бат.Д)', '如果有同名的人，名字后面加姓的首字母，如 Бат.Д')}</p>
-      <label class="f">${T('Компани', '所在公司')}</label>
-      <div class="seg">${Object.values(S.meta.companies).map((c) => `<button type="button" data-rc="${c.code}" class="${pref === c.code ? 'on' : ''}">${esc(c.mn)}<span class="zh">${esc(c.zh)}</span></button>`).join('')}</div>
+      <p class="zh" style="margin:8px 0 0">${T('Нэг хэрэглэгчээр бүх компанид нэвтэрнэ.', '一个账号可以进入全部公司，不用每家公司分别注册。')}</p>
       <label class="f">${T('Нууц үг (6+)', '密码（至少 6 位）')}</label><input type="password" id="rp1" required autocomplete="new-password">
       <label class="f">${T('Дахин оруулах', '再输一次')}</label><input type="password" id="rp2" required autocomplete="new-password">
       <div id="rerr"></div>
@@ -180,17 +179,14 @@ function viewRegister() {
     <p><button class="btn ghost block" data-go="#/login">‹ ${T('Нэвтрэх хуудас', '返回登录')}</button></p>
   </div>`;
   $app.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
-  $app.querySelectorAll('[data-rc]').forEach((b) => b.onclick = () => b.classList.toggle('on'));
   document.getElementById('rf').onsubmit = async (e) => {
     e.preventDefault();
     const bad = (m) => document.getElementById('rerr').innerHTML = `<div class="alert bad">${m}</div>`;
     const p1 = document.getElementById('rp1').value;
     if (p1 !== document.getElementById('rp2').value) return bad(T('Хоёр нууц үг таарахгүй байна', '两次输入的密码不一致'));
-    const companies = [...$app.querySelectorAll('[data-rc].on')].map((b) => b.dataset.rc);
-    if (!companies.length) return bad(T('Компани сонгоно уу', '请选择公司'));
     try {
       const name = document.getElementById('rn').value.trim();
-      await api('POST', '/api/register', { name, password: p1, companies });
+      await api('POST', '/api/register', { name, password: p1 });
       $app.innerHTML = `<div class="login"><div class="card" style="text-align:center">
         <h3>✓ ${T('Бүртгэл илгээгдлээ', '注册已提交')}</h3>
         <p>${T('Админ зөвшөөрсний дараа нэвтэрч болно.', '管理员批准后就可以登录了。')}</p>
@@ -770,8 +766,9 @@ async function viewAdmin() {
 }
 function userForm(u) {
   const isNew = !u;
-  u = u || { name: '', is_admin: false, active: true, roles: {} };
   const comps = Object.keys(S.meta.companies);
+  // 新账号默认在所有公司都是「员工」
+  u = u || { name: '', is_admin: false, active: true, roles: Object.fromEntries(comps.map((c) => [c, ['member']])) };
   modal(`<h3>${isNew ? T('Шинэ хэрэглэгч', '新建账号') : T('Засах', '编辑账号')}</h3>
     <label class="f">${T('Нэр (нэвтрэх нэр)', '姓名（登录名）')}</label><input type="text" id="un" value="${esc(u.name)}">
     <label class="f">${isNew ? T('Анхны нууц үг (6+)', '初始密码（至少 6 位）') : T('Нууц үг шинэчлэх (хоосон бол өөрчлөхгүй)', '重置密码（不改就留空）')}</label><input type="text" id="up" autocomplete="off">

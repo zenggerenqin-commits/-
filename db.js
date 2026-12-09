@@ -202,6 +202,14 @@ async function init() {
     } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
   }
 
+  // v4：一个账号可以进入所有公司 —— 给已有账号在每家公司都补上「员工」身份（只执行一次）
+  if (!(await done('all_members'))) {
+    await pool.query(`INSERT INTO user_roles (user_id, company, role)
+      SELECT u.id, c.company, 'member' FROM users u CROSS JOIN (VALUES ('AJ'),('BE'),('GW')) AS c(company)
+      ON CONFLICT DO NOTHING`);
+    await mark('all_members');
+  }
+
   // v2：新增 Гэр Варм 公司，给已有账号补加角色
   if (!(await done('gw_roles'))) {
     for (const [name, role] of GW_ROLE_GRANTS) {

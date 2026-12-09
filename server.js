@@ -92,10 +92,10 @@ app.post('/api/register', wrap(async (req, res) => {
   if (recent.length >= 5) return err(res, 429, 'Хэт олон удаа бүртгүүлсэн, дараа оролдоно уу', '注册次数过多，请稍后再试');
   const name = normName(req.body.name);
   const pw = String(req.body.password || '');
-  const companies = (Array.isArray(req.body.companies) ? req.body.companies : []).filter((c) => COMPANIES[c]);
+  // 一个账号可以进入所有公司：注册时自动加入全部公司（员工身份）
+  const companies = Object.keys(COMPANIES);
   if (!name || name.length > 40) return err(res, 400, 'Нэрээ зөв оруулна уу', '请正确填写姓名');
   if (pw.length < 6) return err(res, 400, 'Нууц үг 6-аас дээш тэмдэгт', '密码至少 6 位');
-  if (!companies.length) return err(res, 400, 'Компани сонгоно уу', '请选择公司');
   const ex = await pool.query('SELECT 1 FROM users WHERE LOWER(name)=LOWER($1)', [name]);
   if (ex.rows[0]) return err(res, 400, 'Ийм нэр бүртгэлтэй байна. Овгийн эхний үсгийг нэмнэ үү (ж: Бат.Д)', '这个名字已经有人用了，请在名字后面加姓的首字母，例如 Бат.Д');
   const client = await pool.connect();
