@@ -158,7 +158,8 @@ function validateClaim(b, company) {
   if (!Array.isArray(b.items) || b.items.length === 0) return 'Дор хаяж нэг зардал оруулна уу / 至少填写一笔费用';
   for (const [i, it] of b.items.entries()) {
     const n = i + 1;
-    if (!c.categories.some((x) => x.code === it.category)) return `${n}-р мөр: зардлын ангилал сонгоно уу / 第 ${n} 行：请选择费用归属`;
+    if (!c.categories.length) it.category = null; // 该公司不分费用归属
+    else if (!c.categories.some((x) => x.code === it.category)) return `${n}-р мөр: зардлын ангилал сонгоно уу / 第 ${n} 行：请选择费用归属`;
     if (!String(it.summary || '').trim()) return `${n}-р мөр: хураангуй бичнэ үү / 第 ${n} 行：请填写摘要`;
     const dt = String(it.expense_date || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || isNaN(Date.parse(dt))) return `${n}-р мөр: зардал гарсан огноог оруулна уу / 第 ${n} 行：请填写费用产生日期`;
@@ -189,7 +190,7 @@ async function saveItems(client, claimId, items, userId) {
       await client.query('UPDATE photos SET claim_id=$1, item_seq=$2 WHERE id = ANY($3) AND user_id=$4 AND claim_id IS NULL', [claimId, i + 1, it.photo_ids, userId]);
   }
   // 报销单上的「归属」= 第一笔费用的归属（列表显示用）
-  await client.query('UPDATE claims SET total=$1, category=$2 WHERE id=$3', [Math.round(total * 100) / 100, items[0].category, claimId]);
+  await client.query('UPDATE claims SET total=$1, category=$2 WHERE id=$3', [Math.round(total * 100) / 100, items[0].category || '', claimId]);
 }
 
 async function rememberAccount(client, userId, bank, name, no) {
@@ -241,7 +242,7 @@ app.post('/api/claims', auth, wrap(async (req, res) => {
     const ins = await client.query(
       `INSERT INTO claims (company, claim_no, applicant_id, applicant_name, category, bank, account_name, account_no, account_warning, note, status, step)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending_finance',1) RETURNING id`,
-      [company, claimNo, req.user.id, req.user.name, b.items[0].category, b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null]
+      [company, claimNo, req.user.id, req.user.name, b.items[0].category || '', b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null]
     );
     const id = ins.rows[0].id;
     await saveItems(client, id, b.items, req.user.id);

@@ -10,7 +10,7 @@ const COMPANIES = {
     categories: [
       { code: 'CARTON', mn: 'Хайрцагны үйлдвэр', zh: '纸箱厂' },
       { code: 'EGGTRAY', mn: 'Өндөгний сеткийн үйлдвэр', zh: '蛋托厂' },
-      { code: 'MAGNETITE', mn: 'Чойр магнетитийн үйлдвэр', zh: '乔伊尔磁铁矿厂' },
+      { code: 'MAGNETITE', mn: 'Чойр магнетитийн үйлдвэр', zh: '乔伊尔重介质粉厂' },
     ],
   },
   BE: {
@@ -30,11 +30,7 @@ const COMPANIES = {
     mn: 'Гэр Варм ХХК',
     zh: 'Гэр Варм 公司',
     color: '#b5541c',
-    categories: [
-      { code: 'GW_SALES', mn: 'Цахилгаан халаагуурын борлуулалт', zh: '电暖器销售' },
-      { code: 'GW_STORE', mn: 'Агуулах, тээвэр', zh: '仓储运输' },
-      { code: 'GW_ADMIN', mn: 'Захиргааны зардал', zh: '行政管理' },
-    ],
+    categories: [], // 不分费用归属
   },
 };
 

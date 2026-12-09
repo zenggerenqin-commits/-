@@ -287,7 +287,7 @@ async function loadSummary() {
       <dt>${T('Төлсөн', '已付款')}</dt><dd style="color:var(--ok)">${money(a.paid)}</dd><dt>${T('Батлагдаж байгаа', '审批中')}</dt><dd style="color:var(--c)">${money(a.pending)}</dd><dt>${T('Буцаагдсан', '已退回')}</dt><dd style="color:var(--bad)">${money(a.rejected)}</dd></dl></div>
     <div class="card"><h3>${T('Шат бүрт хүлээгдэж буй', '各审批环节')}</h3>${S.meta.steps.map((s) => { const x = d.byStatus.find((y) => y.k === s.status) || { n: 0, total: 0 }; return `<div class="urow"><span>${T(s.mn, s.zh)}</span><span>${x.n} · ${money(x.total)}</span></div>`; }).join('')}</div>
     <div class="card"><h3>${T('Хүнээр', '按人员')}</h3>${tbl(d.byPerson.map((r) => ({ ...r, _n: esc(r.k) })), T('Нэр', '姓名'))}</div>
-    <div class="card"><h3>${T('Ангиллаар', '按费用归属')}</h3>${tbl(d.byCat.map((r) => ({ ...r, _n: catName(r.k) })), T('Ангилал', '归属'))}</div>
+    ${co().categories.length ? `<div class="card"><h3>${T('Ангиллаар', '按费用归属')}</h3>${tbl(d.byCat.map((r) => ({ ...r, _n: catName(r.k) })), T('Ангилал', '归属'))}</div>` : ''}
     <p class="zh" style="text-align:center">${T('Дэлгэрэнгүйг «Бүгд» хэсгээс харна', '每一笔的明细和审批情况请看「全部」')}</p>`;
 }
 async function loadList() {
@@ -394,8 +394,8 @@ async function viewForm(editId) {
     const box = document.getElementById('items');
     box.innerHTML = d.items.map((it, i) => `<div class="item" data-i="${i}">
       <span class="no">#${i + 1}</span>${d.items.length > 1 ? `<button type="button" class="del" data-del="${i}">✕ ${T('Устгах', '删除')}</button>` : ''}
-      <label class="f">${T('Зардлын ангилал', '费用归属')}</label>
-      <div class="seg small">${cats.map((c) => `<button type="button" data-icat="${c.code}" class="${it.category === c.code ? 'on' : ''}">${esc(c.mn)}<span class="zh">${esc(c.zh)}</span></button>`).join('')}</div>
+      ${cats.length ? `<label class="f">${T('Зардлын ангилал', '费用归属')}</label>
+      <div class="seg small">${cats.map((c) => `<button type="button" data-icat="${c.code}" class="${it.category === c.code ? 'on' : ''}">${esc(c.mn)}<span class="zh">${esc(c.zh)}</span></button>`).join('')}</div>` : ''}
       <label class="f">${T('Хураангуй', '摘要')}</label><input type="text" data-k="summary" value="${esc(it.summary)}" placeholder="${L('Юунд зарцуулсан', '用途说明')}">
       <div class="row">
         <div><label class="f">${T('Зардал гарсан огноо', '费用产生日期')}</label><input type="date" data-k="expense_date" max="${today()}" value="${esc(it.expense_date)}"></div>
@@ -509,6 +509,7 @@ async function viewClaim(id) {
   const curStep = S.meta.steps.find((s) => s.status === c.status);
   const isCashier = curStep && curStep.role === 'cashier';
   const allPh = c.items.flatMap((i) => i.photos || []);
+  const hasCats = S.meta.companies[c.company].categories.length > 0;
   const actMap = { submitted: ['Илгээсэн', '提交'], resubmitted: ['Дахин илгээсэн', '重新提交'], approved: ['Баталсан', '审批通过'], rejected: ['Буцаасан', '退回'], paid: ['Төлсөн', '已付款'], booked: ['Бүртгэлд авсан', '已入账'], archived: ['Архивласан', '已归档'], cancelled: ['Цуцалсан', '作废'], withdrawn: ['Буцаан татсан', '撤回'] };
   $app.innerHTML = `${topBar('#/c/' + S.company)}<div class="wrap">
     <div class="card">
@@ -516,13 +517,13 @@ async function viewClaim(id) {
       <dl class="kv" style="margin:12px 0 0">
         <dt>${T('Хүсэлт гаргагч', '申请人')}</dt><dd>${esc(c.applicant_name)}</dd>
         <dt>${T('Огноо', '日期')}</dt><dd>${fmtDT(c.created_at)}</dd>
-        <dt>${T('Ангилал', '费用归属')}</dt><dd>${[...new Set(c.items.map((i) => i.category || c.category))].map((k) => catName(k, c.company)).join('<br>')}</dd>
+        ${hasCats ? `<dt>${T('Ангилал', '费用归属')}</dt><dd>${[...new Set(c.items.map((i) => i.category || c.category))].map((k) => catName(k, c.company)).join('<br>')}</dd>` : ''}
         <dt>${T('Нийт дүн', '合计')}</dt><dd style="font-size:18px;color:var(--c)"><b>${money(c.total)}</b></dd>
       </dl>
     </div>
     <div class="card"><h3>${T('Зардлын задаргаа', '费用明细')}</h3>
       <table class="items"><tr><th>№</th><th>${T('Огноо', '日期')}</th><th>${T('Хураангуй', '摘要')}</th><th>ebarimt</th><th class="r">${T('Дүн', '金额')}</th></tr>
-      ${c.items.map((i) => `<tr><td>${i.seq}</td><td style="white-space:nowrap">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}<div style="font-size:12px;color:var(--c)">${catName(i.category || c.category, c.company)}</div>${!i.has_ebarimt ? `<div class="zh" style="margin:0;color:var(--warn)">${T('Шалтгаан', '原因')}: ${esc(i.no_receipt_reason)}</div>` : ''}</td><td>${i.has_ebarimt ? '✓ ' + T('Тийм', '有') : '<span style="color:var(--warn)">✕ ' + T('Үгүй', '无') + '</span>'}</td><td class="r">${money(i.amount)}</td></tr>${i.photos && i.photos.length ? `<tr class="phrow"><td></td><td colspan="4">${thumbs(i.photos, allPh)}</td></tr>` : ''}`).join('')}
+      ${c.items.map((i) => `<tr><td>${i.seq}</td><td style="white-space:nowrap">${esc(i.expense_date || '—')}</td><td>${esc(i.summary)}${hasCats ? `<div style="font-size:12px;color:var(--c)">${catName(i.category || c.category, c.company)}</div>` : ''}${!i.has_ebarimt ? `<div class="zh" style="margin:0;color:var(--warn)">${T('Шалтгаан', '原因')}: ${esc(i.no_receipt_reason)}</div>` : ''}</td><td>${i.has_ebarimt ? '✓ ' + T('Тийм', '有') : '<span style="color:var(--warn)">✕ ' + T('Үгүй', '无') + '</span>'}</td><td class="r">${money(i.amount)}</td></tr>${i.photos && i.photos.length ? `<tr class="phrow"><td></td><td colspan="4">${thumbs(i.photos, allPh)}</td></tr>` : ''}`).join('')}
       <tr><td></td><td></td><td><b>${T('Нийт', '合计')}</b></td><td></td><td class="r"><b>${money(c.total)}</b></td></tr></table>
       ${c.note ? `<p><b>${T('Тайлбар', '备注')}:</b> ${esc(c.note)}</p>` : ''}
     </div>
@@ -580,6 +581,7 @@ async function viewPrint(id) {
   const c = await api('GET', '/api/claims/' + id);
   const hasPh = c.items.some((i) => i.photos && i.photos.length);
   const comp = S.meta.companies[c.company];
+  const hasCats = comp.categories.length > 0;
   const catOf = (code) => comp.categories.find((k) => k.code === code) || { mn: code || '', zh: '' };
   const st = S.meta.status[c.status];
   const stampFor = (s) => {
@@ -598,9 +600,9 @@ async function viewPrint(id) {
     </table>
     <div class="sec">Зардлын задаргаа<span class="zh">费用明细</span></div>
     <table>
-      <tr><th style="width:5%">№</th><th style="width:11%">Зардлын огноо<br><span class="zh">费用日期</span></th><th style="width:17%">Ангилал<br><span class="zh">费用归属</span></th><th>Хураангуй<span class="zh">摘要</span></th><th style="width:11%">И-баримт<br>ebarimt</th><th style="width:20%">Баримтгүй шалтгаан<br><span class="zh">无发票原因</span></th><th style="width:15%">Дүн<span class="zh">金额</span> (₮)</th></tr>
-      ${c.items.map((i) => `<tr><td class="c">${i.seq}</td><td class="c" style="white-space:nowrap">${esc(i.expense_date || '—')}</td><td>${esc(catOf(i.category || c.category).mn)}${Z(esc(catOf(i.category || c.category).zh))}</td><td>${esc(i.summary)}</td><td class="c">${i.has_ebarimt ? 'Тийм<span class="zh">有</span>' : 'Үгүй<span class="zh">无</span>'}</td><td>${esc(i.no_receipt_reason || '')}</td><td class="r">${Number(i.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}</td></tr>`).join('')}
-      <tr class="tot"><td colspan="6" class="r">Нийт дүн<span class="zh">合计</span></td><td class="r">${money(c.total)}</td></tr>
+      <tr><th style="width:5%">№</th><th style="width:11%">Зардлын огноо<br><span class="zh">费用日期</span></th>${hasCats ? `<th style="width:17%">Ангилал<br><span class="zh">费用归属</span></th>` : ''}<th>Хураангуй<span class="zh">摘要</span></th><th style="width:11%">И-баримт<br>ebarimt</th><th style="width:20%">Баримтгүй шалтгаан<br><span class="zh">无发票原因</span></th><th style="width:15%">Дүн<span class="zh">金额</span> (₮)</th></tr>
+      ${c.items.map((i) => `<tr><td class="c">${i.seq}</td><td class="c" style="white-space:nowrap">${esc(i.expense_date || '—')}</td>${hasCats ? `<td>${esc(catOf(i.category || c.category).mn)}${Z(esc(catOf(i.category || c.category).zh))}</td>` : ''}<td>${esc(i.summary)}</td><td class="c">${i.has_ebarimt ? 'Тийм<span class="zh">有</span>' : 'Үгүй<span class="zh">无</span>'}</td><td>${esc(i.no_receipt_reason || '')}</td><td class="r">${Number(i.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}</td></tr>`).join('')}
+      <tr class="tot"><td colspan="${hasCats ? 6 : 5}" class="r">Нийт дүн<span class="zh">合计</span></td><td class="r">${money(c.total)}</td></tr>
     </table>
     ${c.note ? `<div style="margin-top:5px">Тайлбар<span class="zh">备注</span>: ${esc(c.note)}</div>` : ''}
     <div class="sec">Хүлээн авах данс<span class="zh">收款账户</span></div>
