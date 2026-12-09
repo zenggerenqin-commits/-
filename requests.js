@@ -5,6 +5,12 @@ const { CURRENCIES, COMPANIES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, R
 module.exports = function mountRequests(app, ctx) {
   const { pool, auth, wrap, err, canAccess, hasRole, loadUser } = ctx;
   const SEE_ALL_ROLES = ['finance', 'exec', 'accountant', 'viewer'];
+  // 转发权限：轮到财务经理、执行经理审批时可以转发；被转发的人里，只有财务经理、执行经理、Boss 可以再转发
+  const FWD_STEP_ROLES = ['finance', 'exec'];
+  const FWD_USER_ROLES = ['finance', 'exec', 'viewer'];
+  // 已取消转发功能（2026-12）：一律不允许转发，按原审批流程走
+  const FORWARD_ENABLED = false;
+  const mayForward = (user, r) => FORWARD_ENABLED && (r.fwd_user_id ? FWD_USER_ROLES.some((x) => hasRole(user, r.company, x)) : FWD_STEP_ROLES.includes(r.flow[r.step_idx].role));
 
   const canSeeAllType = (user, company, type) =>
     canAccess(user, company) && (user.is_admin || SEE_ALL_ROLES.some((r) => hasRole(user, company, r)) || REQ_TYPES[type].see.some((r) => hasRole(user, company, r)));
@@ -216,7 +222,7 @@ module.exports = function mountRequests(app, ctx) {
     const fromStep = r.fwd_user_id ? r.flow[r.fwd_after] : cur;
     r.can_act = isActor(req.user, r);
     r.can_reject = r.can_act && !!fromStep && !fromStep.post;
-    r.can_forward = r.can_act && (!!r.fwd_user_id || r.step_idx < r.flow.length - 1);
+    r.can_forward = r.can_act && mayForward(req.user, r);
     r.can_edit = mine && ['rejected', 'withdrawn'].includes(r.status);
     r.can_withdraw = mine && r.status === 'pending' && !cur.post;
     r.can_cancel = mine && ['rejected', 'withdrawn'].includes(r.status);
@@ -237,7 +243,7 @@ module.exports = function mountRequests(app, ctx) {
     if (kind === 'reject' && fromStep.post) return err(res, 400, 'Энэ шатанд буцаах боломжгүй', '这一步不能退回');
     let to = null;
     if (kind === 'forward') {
-      if (!viaFwd && r.step_idx >= r.flow.length - 1) return err(res, 400, 'Сүүлийн шатанд дамжуулах боломжгүй', '最后一步不能转发');
+      if (!mayForward(req.user, r)) return err(res, 403, 'Танд дамжуулах эрх байхгүй', '您没有转发权限');
       const u = await loadUser(Number(req.body.to_user_id));
       if (!u || u.id === req.user.id || !canAccess(u, r.company)) return err(res, 400, 'Дамжуулах хүнээ зөв сонгоно уу', '请正确选择转发给谁');
       to = u;
@@ -263,13 +269,17 @@ module.exports = function mountRequests(app, ctx) {
           await client.query('UPDATE requests SET fwd_user_id=$1, fwd_user_name=$2, updated_at=NOW() WHERE id=$3', [to.id, to.name, r.id]);
           await log(null, 'forwarded', { after: r.fwd_after, target: to.name });
         } else {
-          await client.query('UPDATE requests SET fwd_user_id=NULL, fwd_user_name=NULL, fwd_after=NULL, updated_at=NOW() WHERE id=$1', [r.id]);
+          // 最后一步审批人转发出去的：被转发的人同意后，整张单完成
+          if (r.fwd_after === r.step_idx) status = 'done';
+          await client.query('UPDATE requests SET status=$1, fwd_user_id=NULL, fwd_user_name=NULL, fwd_after=NULL, updated_at=NOW() WHERE id=$2', [status, r.id]);
         }
       } else {
         const next = r.step_idx + 1;
-        if (next >= r.flow.length) status = 'done';
+        const last = next >= r.flow.length;
+        // 最后一步：直接完成；若同时转发，则等被转发的人同意后再完成
+        if (last && !to) status = 'done';
         await client.query('UPDATE requests SET status=$1, step_idx=$2, fwd_user_id=$3, fwd_user_name=$4, fwd_after=$5, updated_at=NOW() WHERE id=$6',
-          [status, Math.min(next, r.flow.length - 1), to ? to.id : null, to ? to.name : null, to ? r.step_idx : null, r.id]);
+          [status, last ? r.step_idx : next, to ? to.id : null, to ? to.name : null, to ? r.step_idx : null, r.id]);
         await log(r.step_idx, cur.action, { comment });
         if (to) await log(null, 'forwarded', { after: r.step_idx, target: to.name });
       }

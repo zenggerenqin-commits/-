@@ -366,13 +366,22 @@ app.get('/api/claims/:id', auth, wrap(async (req, res) => {
   claim.can_act = !!cur && (claim.fwd_user_id ? claim.fwd_user_id === req.user.id : hasRole(req.user, claim.company, cur.role));
   const fromStep = claim.fwd_user_id ? STEPS[claim.fwd_after - 1] : cur;
   claim.can_reject = claim.can_act && !!fromStep && fromStep.can_reject;
-  claim.can_forward = claim.can_act && (!!claim.fwd_user_id || (cur && cur.step < STEPS.length));
+  claim.can_forward = claim.can_act && mayForwardClaim(req.user, claim, cur);
   const mine = claim.applicant_id === req.user.id;
   claim.can_edit = mine && ['rejected', 'withdrawn'].includes(claim.status);
   claim.can_withdraw = mine && UNPAID_PENDING.includes(claim.status);
   claim.can_cancel = mine && ['rejected', 'withdrawn'].includes(claim.status);
   res.json(claim);
 }));
+
+// 转发权限：轮到财务经理、执行经理审批时可以转发；被转发的人里，只有财务经理、执行经理、Boss 可以再转发
+// 已取消转发功能（2026-12）：一律不允许转发，按原审批流程走
+const FORWARD_ENABLED = false;
+function mayForwardClaim(user, claim, cur) {
+  if (!FORWARD_ENABLED) return false;
+  if (claim.fwd_user_id) return ['finance', 'exec', 'viewer'].some((r) => hasRole(user, claim.company, r));
+  return !!cur && ['finance', 'exec'].includes(cur.role);
+}
 
 // 用户简要信息（转发选人用）
 async function loadBrief(id) {
@@ -396,7 +405,7 @@ async function act(req, res, kind) {
   if (kind === 'reject' && !fromStep.can_reject) return err(res, 400, 'Төлбөр хийгдсэн тул буцаах боломжгүй', '已经付款，不能退回');
   let to = null;
   if (kind === 'forward') {
-    if (!viaFwd && cur.step === STEPS.length) return err(res, 400, 'Сүүлийн шатанд дамжуулах боломжгүй', '最后一步不能转发');
+    if (!mayForwardClaim(req.user, claim, cur)) return err(res, 403, 'Танд дамжуулах эрх байхгүй', '您没有转发权限');
     to = await loadBrief(Number(req.body.to_user_id));
     if (!to || to.id === req.user.id || !canAccess(to.user, claim.company)) return err(res, 400, 'Дамжуулах хүнээ зөв сонгоно уу', '请正确选择转发给谁');
   }
