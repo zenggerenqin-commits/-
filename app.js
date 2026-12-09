@@ -96,7 +96,8 @@ function bindCommon() {
 function showMenu() {
   modal(`<h3>${esc(S.me.name)}</h3><div class="menu">
     ${myCompanies().length > 1 ? `<button data-m="co">⇄ ${T('Компани солих', '切换公司')}</button>` : ''}
-    <button data-m="acct">👤 ${T('Хэрэглэгч солих', '切换账号')}</button>
+    <button data-m="reg">📝 ${T('Шинэ хэрэглэгч бүртгүүлэх', '新用户注册')}</button>
+    <button data-m="acct">👤 ${T('Нэвтрэх', '登录')}</button>
     <button data-m="pw">🔑 ${T('Нууц үг солих', '修改密码')}</button>
     ${S.me.is_admin ? `<button data-m="admin">⚙ ${T('Хэрэглэгчийн удирдлага', '账号管理')}${S.me.pending_users ? `<span class="badge">${S.me.pending_users}</span>` : ''}</button>` : ''}
     <button data-m="lang">🌐 ${isMN() ? 'Хэл: Монгол → Монгол + 中文' : T('Хэл: зөвхөн Монгол болгох', '切换为纯蒙文界面')}</button>
@@ -110,6 +111,7 @@ function showMenu() {
     if (k === 'admin') go('#/admin');
     if (k === 'install') showInstall();
     if (k === 'lang') setLang(isMN() ? 'bi' : 'mn');
+    if (k === 'reg') go('#/register');
     if (k === 'acct' || k === 'out') { await api('POST', '/api/logout'); S.me = null; go('#/login'); }
   });
 }
@@ -176,7 +178,7 @@ function viewRegister() {
       <div id="rerr"></div>
       <p><button class="btn block">${T('Бүртгүүлэх', '提交注册')}</button></p>
     </form></div>
-    <p><button class="btn ghost block" data-go="#/login">‹ ${T('Нэвтрэх хуудас', '返回登录')}</button></p>
+    <p><button class="btn ghost block" data-go="${S.me ? '#/company' : '#/login'}">‹ ${T('Нэвтрэх хуудас', '返回登录')}</button></p>
   </div>`;
   $app.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
   document.getElementById('rf').onsubmit = async (e) => {
@@ -191,8 +193,8 @@ function viewRegister() {
         <h3>✓ ${T('Бүртгэл илгээгдлээ', '注册已提交')}</h3>
         <p>${T('Админ зөвшөөрсний дараа нэвтэрч болно.', '管理员批准后就可以登录了。')}</p>
         <p><b>${esc(name)}</b></p>
-        <button class="btn block" data-go="#/login">${T('Нэвтрэх хуудас', '返回登录')}</button></div></div>`;
-      $app.querySelector('[data-go]').onclick = () => go('#/login');
+        <button class="btn block" data-go="${S.me ? '#/company' : '#/login'}">${T('Нэвтрэх хуудас', '返回登录')}</button></div></div>`;
+      $app.querySelector('[data-go]').onclick = () => go(S.me ? '#/company' : '#/login');
     } catch (er) { bad(esc(er.message)); }
   };
 }
@@ -242,7 +244,7 @@ async function viewCompany() {
     ${list.length ? list.map((c) => { const x = S.meta.companies[c]; const n = todoAll(c);
       return `<button class="co" style="background:${x.color}" data-c="${c}">${esc(x.mn)} ${n ? `<span class="badge">${n}</span>` : ''}${isMN() ? '' : `<small>${esc(x.zh)}</small>`}</button>`; }).join('')
       : `<div class="alert warn">${T('Танд компани хуваарилаагүй байна. Админд хандана уу.', '您还没有被分配到任何公司，请联系管理员。')}</div>`}
-    <p><button class="btn ghost block" id="lo">${T('Хэрэглэгч солих', '切换账号')}</button></p>
+    <p><button class="btn ghost block" id="lo">${T('Нэвтрэх', '登录')}</button></p>
   </div>`;
   $app.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => go('#/c/' + b.dataset.c));
   bindLang();
