@@ -157,11 +157,11 @@ const S = (o) => ({ action: 'approved', stamp: 'APPROVED', done_mn: 'Батал�
 const STEP_FIN = S({ role: 'finance', mn: 'Санхүүгийн захирал', zh: '财务经理' });
 const STEP_EXEC = S({ role: 'exec', mn: 'Гүйцэтгэх захирал', zh: '执行经理' });
 const STEP_PARENT = S({ role: 'parent', mn: 'Эх компани', zh: '母公司审批' });
-const STEP_ISSUE = S({ role: 'applicant', mn: 'Нярав — бараа гаргах', zh: '库管出库', action: 'issued', stamp: 'ISSUED', done_mn: 'Гаргасан', done_zh: '已出库', btn_mn: 'Бараа гаргасан', btn_zh: '确认已出库', post: true });
+const STEP_ISSUE = S({ role: 'storekeeper', mn: 'Нярав — бараа гаргах', zh: '库管出库', action: 'issued', stamp: 'ISSUED', done_mn: 'Гаргасан', done_zh: '已出库', btn_mn: 'Бараа гаргасан', btn_zh: '确认已出库', post: true });
 const STEP_ARCHIVE = S({ role: 'accountant', mn: 'Нягтлан — архив', zh: '会计归档', action: 'archived', stamp: 'ARCHIVED', done_mn: 'Архивласан', done_zh: '已归档', btn_mn: 'Архивласан', btn_zh: '确认已归档', post: true });
 
 const REQ_TYPES = {
-  OUT: { code: 'OUT', mn: 'Бараа материалын борлуулалтын даалгавар', zh: '出库审批', title_mn: 'БАРАА МАТЕРИАЛЫН БОРЛУУЛАЛТЫН ДААЛГАВАР', title_zh: '出 库 单', creator: 'storekeeper', see: ['storekeeper'] },
+  OUT: { code: 'OUT', mn: 'Бараа материалын борлуулалтын даалгавар', zh: '出库审批', title_mn: 'БАРАА МАТЕРИАЛЫН БОРЛУУЛАЛТЫН ДААЛГАВАР', title_zh: '出 库 单', creator: null, see: ['storekeeper'] }, // 谁都可以提出出库申请；批准后由库管确认出库
   PUR: { code: 'PUR', mn: 'Худалдан авалт', zh: '采购审批', title_mn: 'ХУДАЛДАН АВАЛТЫН ХҮСЭЛТ', title_zh: '采 购 申 请 单', creator: null, see: ['parent'] },
   OTH: { code: 'OTH', mn: 'Бусад даалгавар', zh: '其他审批', title_mn: 'БУСАД ДААЛГАВАР', title_zh: '审 批 单', creator: null, see: [] },
 };
