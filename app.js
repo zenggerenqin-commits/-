@@ -509,13 +509,14 @@ async function viewForm(editId) {
 
 // ================== 详情 / 审批 ==================
 // 审批进度（报销单和其他审批通用）。key：报销单用 step（1..5），其他审批用 idx（0..）
-function fwdRows(c, key) {
+function fwdRows(c, key, before) {
   return (c.forwards || []).filter((f) => f.after === key).map((f) => {
     const st = f.state === 'fwd_approved' ? 'done' : f.state === 'rejected' ? 'rej' : f.state === 'pending' ? 'cur' : '';
     const body = f.state === 'fwd_approved' ? `<span class="stamp">${esc(f.to)} Approved</span><div class="when">${fmtDT(f.done_at)}${f.comment ? ' — ' + esc(f.comment) : ''}</div>`
       : f.state === 'rejected' ? `<span class="stamp rej">${esc(f.to)} REJECTED</span><div class="when">${fmtDT(f.done_at)} — ${esc(f.comment || '')}</div>`
       : f.state === 'pending' ? `<div class="when">${T('Хүлээгдэж байна…', '等待中…')}</div>` : '';
-    return `<div class="st fwd ${st}"><div class="dot">↪</div><div class="who"><b>${esc(f.to)}</b> <span class="zh" style="margin:0">${T(`${esc(f.by)} дамжуулсан`, `${esc(f.by)} 转发加签`)}</span>${body}</div></div>`;
+    const how = before ? T(`${esc(f.by)} хянуулахаар илгээсэн`, `${esc(f.by)} 转交先审`) : T(`${esc(f.by)} дамжуулсан`, `${esc(f.by)} 转发加签`);
+    return `<div class="st fwd ${st}"><div class="dot">↪</div><div class="who"><b>${esc(f.to)}</b> <span class="zh" style="margin:0">${how}</span>${f.note ? `<div class="when">💬 ${esc(f.note)}</div>` : ''}${body}</div></div>`;
   }).join('');
 }
 function chainHtml(c, isReq) {
@@ -527,15 +528,17 @@ function chainHtml(c, isReq) {
     if (dn && dn.action === 'rejected') { cls = 'rej'; body = `<span class="stamp rej">${esc(dn.user_name)} REJECTED</span><div class="when">${fmtDT(dn.created_at)} — ${esc(dn.comment || '')}</div>`; }
     else if (dn) { cls = 'done'; body = `<span class="stamp">${esc(dn.user_name)} ${s.stamp}</span><div class="when">${fmtDT(dn.created_at)}${dn.comment ? ' — ' + esc(dn.comment) : ''}</div>`; }
     else if (isCur(s)) { cls = 'cur'; body = `<div class="when">${T('Хүлээгдэж байна…', '等待中…')}</div>`; }
-    return `<div class="st ${cls}"><div class="dot">${dn ? (cls === 'rej' ? '✕' : '✓') : (isReq ? s.idx + 1 : s.step)}</div><div class="who">${T(s.mn, s.zh)}${body}</div></div>` + fwdRows(c, key(s));
+    const row = `<div class="st ${cls}"><div class="dot">${dn ? (cls === 'rej' ? '✕' : '✓') : (isReq ? s.idx + 1 : s.step)}</div><div class="who">${T(s.mn, s.zh)}${body}</div></div>`;
+    // 其他审批：转交的人在执行经理之前审批
+    return isReq && c.type === 'OTH' ? fwdRows(c, key(s), true) + row : row + fwdRows(c, key(s));
   }).join('')}</div>`;
 }
 
-const ACT_MAP = { submitted: ['Илгээсэн', '提交'], resubmitted: ['Дахин илгээсэн', '重新提交'], approved: ['Баталсан', '审批通过'], rejected: ['Буцаасан', '退回'], paid: ['Төлсөн', '已付款'], booked: ['Бүртгэлд авсан', '已入账'], archived: ['Архивласан', '已归档'], forwarded: ['Дамжуулсан', '转发'], fwd_approved: ['Дамжуулгаар баталсан', '加签同意'], issued: ['Бараа гаргасан', '已出库'], cancelled: ['Цуцалсан', '作废'], withdrawn: ['Буцаан татсан', '撤回'] };
+const ACT_MAP = { submitted: ['Илгээсэн', '提交'], resubmitted: ['Дахин илгээсэн', '重新提交'], approved: ['Баталсан', '审批通过'], rejected: ['Буцаасан', '退回'], paid: ['Төлсөн', '已付款'], booked: ['Бүртгэлд авсан', '已入账'], archived: ['Архивласан', '已归档'], forwarded: ['Хянуулахаар илгээсэн', '转交他人审批'], fwd_approved: ['Хянаж баталсан', '转交审批同意'], issued: ['Бараа гаргасан', '已出库'], cancelled: ['Цуцалсан', '作废'], withdrawn: ['Буцаан татсан', '撤回'] };
 const histHtml = (hist) => hist.map((h) => `<div>${fmtDT(h.created_at)} · <b>${esc(h.user_name)}</b> · ${T(...(ACT_MAP[h.action] || [h.action, h.action]))}${h.target_name ? ' → <b>' + esc(h.target_name) + '</b>' : ''}${h.comment ? ' — ' + esc(h.comment) : ''}</div>`).join('');
 
 // 打印报销单 / 审批单里的转发加签行
-const printFwd = (c, key) => (c.forwards || []).filter((f) => f.after === key).map((f) => `<tr><td>↪ Дамжуулсан<span class="zh">转发加签</span> <small>(${esc(f.by)} →)</small></td><td>${esc(f.to)}</td><td class="c">${
+const printFwd = (c, key, before) => (c.forwards || []).filter((f) => f.after === key).map((f) => `<tr><td>↪ ${before ? 'Хянуулсан<span class="zh">转交审批</span>' : 'Дамжуулсан<span class="zh">转发加签</span>'} <small>(${esc(f.by)} →)</small></td><td>${esc(f.to)}</td><td class="c">${
   f.state === 'fwd_approved' ? '<span class="stamp">APPROVED</span><br>Баталсан<span class="zh">已批准</span>' : f.state === 'rejected' ? '<span class="stamp rej">REJECTED</span><br>Буцаасан<span class="zh">退回</span>' : f.state === 'pending' ? 'Хүлээгдэж байна<br><span class="zh">待审批</span>' : '—'
 }</td><td class="c">${f.done_at ? fmtDT(f.done_at) : ''}</td><td class="sig">${f.comment ? `<small>${esc(f.comment)}</small>` : ''}</td></tr>`).join('');
 
@@ -543,17 +546,17 @@ const printFwd = (c, key) => (c.forwards || []).filter((f) => f.after === key).m
 async function forwardDialog(company, url, onDone) {
   const users = await api('GET', '/api/forward-targets?company=' + company);
   const rn = (u) => (u.roles || []).map((r) => (S.meta.roles[r] ? L(S.meta.roles[r].mn, S.meta.roles[r].zh) : r)).join(', ');
-  modal(`<h3>↪ ${T('Батлаад дамжуулах', '同意并转发给他人审批')}</h3>
-    <div class="alert info">${T('Таны шат батлагдана. Дамжуулсан хүн баталсны дараа үргэлжлүүлэн дараагийн шат руу шилжинэ.', '您这一步算同意。被转发的人审批同意后，再继续走后面的流程。')}</div>
-    <label class="f">${T('Хэнд дамжуулах', '转发给谁')}</label>
+  modal(`<h3>↪ ${T('Өөр хүнээр эхлээд хянуулах', '先转给他人审批')}</h3>
+    <div class="alert info">${T('Та одоо батлахгүй. Сонгосон хүн эхлээд хянаж батална, дараа нь танд буцаж ирнэ.', '您先不审批。选中的人审批同意后，单子再回到您这里，由您最后审批。')}</div>
+    <label class="f">${T('Хэнд хянуулах', '转给谁审批')}</label>
     <select id="fwu"><option value="">— ${L('Сонгох', '请选择')} —</option>${users.map((u) => `<option value="${u.id}">${esc(u.name)}${u.roles.length ? ' (' + esc(rn(u)) + ')' : ''}</option>`).join('')}</select>
-    <label class="f">${T('Тайлбар', '意见/说明')}</label><textarea id="fwc"></textarea>
-    <div class="actions" style="margin-top:12px"><button class="btn ghost" id="fwn">${T('Болих', '取消')}</button><button class="btn" id="fwy">↪ ${T('Дамжуулах', '转发')}</button></div>`);
+    <label class="f">${T('Тайлбар', '说明（选填）')}</label><textarea id="fwc"></textarea>
+    <div class="actions" style="margin-top:12px"><button class="btn ghost" id="fwn">${T('Болих', '取消')}</button><button class="btn" id="fwy">↪ ${T('Илгээх', '转交')}</button></div>`);
   document.getElementById('fwn').onclick = closeModal;
   document.getElementById('fwy').onclick = async () => {
     const to = Number(document.getElementById('fwu').value);
     if (!to) { toast(L('Хүнээ сонгоно уу', '请选择转发给谁')); return; }
-    try { await api('POST', url, { to_user_id: to, comment: document.getElementById('fwc').value }); closeModal(); toast('✓ ' + L('Дамжууллаа', '已转发')); onDone(); }
+    try { await api('POST', url, { to_user_id: to, comment: document.getElementById('fwc').value }); closeModal(); toast('✓ ' + L('Илгээлээ', '已转交')); onDone(); }
     catch (er) { toast(er.message, 4000); }
   };
 }
@@ -1008,11 +1011,12 @@ async function viewReq(id) {
     ${reqBody(r)}
     ${r.photos.length ? `<div class="card"><h3>📷 ${T('Зураг', '照片')}</h3>${thumbs(r.photos, r.photos)}</div>` : ''}
     <div class="card"><h3>${T('Батлах явц', '审批进度')}</h3>${chainHtml(r, true)}</div>
-    ${r.can_act ? `<div class="card"><h3>${r.fwd_user_id ? `↪ ${T('Танд дамжуулсан — батлах', '转发给您审批')}` : `${T(cur.mn, cur.zh)}: ${T(cur.btn_mn, cur.btn_zh)}`}</h3>
+    ${r.can_act ? `<div class="card"><h3>${r.fwd_user_id ? `↪ ${T('Танд хянуулахаар илгээсэн', '转交给您审批')}` : `${T(cur.mn, cur.zh)}: ${T(cur.btn_mn, cur.btn_zh)}`}</h3>
+      ${r.fwd_user_id ? `<div class="alert info">${T('Таныг баталсны дараа Гүйцэтгэх захиралд буцаж очно.', '您同意后，单子回到执行经理那里做最后审批。')}${(() => { const f = (r.forwards || []).filter((x) => x.state === 'pending').pop(); return f && f.note ? `<br>💬 ${esc(f.by)}: ${esc(f.note)}` : ''; })()}</div>` : ''}
       ${!r.fwd_user_id && cur.action === 'issued' ? `<div class="alert info">${T('Барааг хүлээлгэн өгсний дараа дарна уу.', '物品实际出库交付后，再点「确认已出库」。')}</div>` : ''}
       ${!r.fwd_user_id && cur.action === 'archived' ? `<div class="alert info">${T('Хэвлэсэн хуудсыг архивт хийсний дараа дарна уу.', '把打印好的单据放进档案后，再点「确认已归档」。')}</div>` : ''}
       <textarea id="cm" placeholder="${r.can_reject ? L('Тайлбар (буцаах бол заавал)', '意见（退回时必填）') : L('Тайлбар', '备注')}"></textarea>
-      <div class="actions" style="margin-top:10px">${r.can_reject ? `<button class="btn bad" id="rj">✕ ${T('Буцаах', '退回')}</button>` : ''}${r.can_forward ? `<button class="btn ghost" id="fw">↪ ${r.fwd_user_id ? T('Дахин дамжуулах', '再转发') : T('Батлаад дамжуулах', '同意并转发')}</button>` : ''}<button class="btn ok" id="ap">✓ ${r.fwd_user_id ? T('Батлах', '同意') : T(cur.btn_mn, cur.btn_zh)}</button></div>
+      <div class="actions" style="margin-top:10px">${r.can_reject ? `<button class="btn bad" id="rj">✕ ${T('Буцаах', '退回')}</button>` : ''}${r.can_forward ? `<button class="btn ghost" id="fw">↪ ${T('Өөр хүнээр хянуулах', '转给他人先审')}</button>` : ''}<button class="btn ok" id="ap">✓ ${r.fwd_user_id ? T('Батлах', '同意') : T(cur.btn_mn, cur.btn_zh)}</button></div>
     </div>` : ''}
     <div class="actions" style="margin-bottom:12px">
       ${r.can_edit ? `<button class="btn" data-go="#/c/${r.company}/r/${r.type}/edit/${r.id}">✎ ${T('Засаад дахин илгээх', '修改并重新提交')}</button>` : ''}
@@ -1092,7 +1096,7 @@ async function viewReqPrint(id) {
     <table>
       <tr><th style="width:24%">Албан тушаал<span class="zh">岗位</span></th><th style="width:17%">Нэр<span class="zh">姓名</span></th><th style="width:19%">Төлөв<span class="zh">状态</span></th><th style="width:16%">Огноо<span class="zh">时间</span></th><th>Гарын үсэг<span class="zh">签字</span></th></tr>
       <tr><td>Хүсэлт гаргагч<span class="zh">申请人</span></td><td>${esc(r.applicant_name)}</td><td class="c">Илгээсэн<span class="zh">已提交</span></td><td class="c">${fmtDT(r.created_at)}</td><td class="sig"></td></tr>
-      ${r.chain.map((s) => `<tr><td>${s.mn}${Z(s.zh)}</td><td>${s.done ? esc(s.done.user_name) : (s.role === 'applicant' ? esc(r.applicant_name) : '')}</td><td class="c">${stampFor(s)}</td><td class="c">${s.done ? fmtDT(s.done.created_at) : ''}</td><td class="sig">${s.done && s.done.comment ? `<small>${esc(s.done.comment)}</small>` : ''}</td></tr>` + printFwd(r, s.idx)).join('')}
+      ${r.chain.map((s) => (r.type === 'OTH' ? printFwd(r, s.idx, true) : '') + `<tr><td>${s.mn}${Z(s.zh)}</td><td>${s.done ? esc(s.done.user_name) : (s.role === 'applicant' ? esc(r.applicant_name) : '')}</td><td class="c">${stampFor(s)}</td><td class="c">${s.done ? fmtDT(s.done.created_at) : ''}</td><td class="sig">${s.done && s.done.comment ? `<small>${esc(s.done.comment)}</small>` : ''}</td></tr>` + (r.type === 'OTH' ? '' : printFwd(r, s.idx))).join('')}
     </table>
     <div class="foot"><span>Хэвлэсэн<span class="zh">打印时间</span>: ${fmtDT(new Date())}</span><span>${esc(r.req_no)}</span></div>
   </div>

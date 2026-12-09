@@ -5,12 +5,9 @@ const { CURRENCIES, COMPANIES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, R
 module.exports = function mountRequests(app, ctx) {
   const { pool, auth, wrap, err, canAccess, hasRole, loadUser } = ctx;
   const SEE_ALL_ROLES = ['finance', 'exec', 'accountant', 'viewer'];
-  // 转发权限：轮到财务经理、执行经理审批时可以转发；被转发的人里，只有财务经理、执行经理、Boss 可以再转发
-  const FWD_STEP_ROLES = ['finance', 'exec'];
-  const FWD_USER_ROLES = ['finance', 'exec', 'viewer'];
-  // 已取消转发功能（2026-12）：一律不允许转发，按原审批流程走
-  const FORWARD_ENABLED = false;
-  const mayForward = (user, r) => FORWARD_ENABLED && (r.fwd_user_id ? FWD_USER_ROLES.some((x) => hasRole(user, r.company, x)) : FWD_STEP_ROLES.includes(r.flow[r.step_idx].role));
+  // 转交他人审批：只用于「其他审批」。执行经理审批之前，先转给别人审批；
+  // 那个人同意后，单子回到执行经理这里，由执行经理最后审批。被转交的人不能再转。
+  const mayForward = (user, r) => r.type === 'OTH' && !r.fwd_user_id && r.status === 'pending' && r.flow[r.step_idx].role === 'exec';
 
   const canSeeAllType = (user, company, type) =>
     canAccess(user, company) && (user.is_admin || SEE_ALL_ROLES.some((r) => hasRole(user, company, r)) || REQ_TYPES[type].see.some((r) => hasRole(user, company, r)));
@@ -112,7 +109,7 @@ module.exports = function mountRequests(app, ctx) {
       if (h.action !== 'forwarded') return;
       const res = round.slice(i + 1).find((x) => x.user_name === h.target_name && (x.action === 'fwd_approved' || (x.action === 'rejected' && x.fwd_after != null)));
       const pending = !res && r.fwd_user_name === h.target_name && !round.slice(i + 1).some((x) => x.action === 'forwarded');
-      forwards.push({ after: h.fwd_after, by: h.user_name, to: h.target_name, at: h.created_at, state: res ? res.action : (pending ? 'pending' : 'skipped'), done_at: res ? res.created_at : null, comment: res ? res.comment : null });
+      forwards.push({ after: h.fwd_after, by: h.user_name, to: h.target_name, at: h.created_at, note: h.comment, state: res ? res.action : (pending ? 'pending' : 'skipped'), done_at: res ? res.created_at : null, comment: res ? res.comment : null });
     });
     return { ...r, history: hist, chain, forwards, photos };
   }
@@ -269,10 +266,13 @@ module.exports = function mountRequests(app, ctx) {
           await client.query('UPDATE requests SET fwd_user_id=$1, fwd_user_name=$2, updated_at=NOW() WHERE id=$3', [to.id, to.name, r.id]);
           await log(null, 'forwarded', { after: r.fwd_after, target: to.name });
         } else {
-          // 最后一步审批人转发出去的：被转发的人同意后，整张单完成
-          if (r.fwd_after === r.step_idx) status = 'done';
-          await client.query('UPDATE requests SET status=$1, fwd_user_id=NULL, fwd_user_name=NULL, fwd_after=NULL, updated_at=NOW() WHERE id=$2', [status, r.id]);
+          // 被转交的人同意后，回到原来那一步（执行经理）继续审批
+          await client.query('UPDATE requests SET fwd_user_id=NULL, fwd_user_name=NULL, fwd_after=NULL, updated_at=NOW() WHERE id=$1', [r.id]);
         }
+      } else if (to) {
+        // 执行经理还没审批，先转给别人审批
+        await client.query('UPDATE requests SET fwd_user_id=$1, fwd_user_name=$2, fwd_after=$3, updated_at=NOW() WHERE id=$4', [to.id, to.name, r.step_idx, r.id]);
+        await log(null, 'forwarded', { after: r.step_idx, target: to.name, comment });
       } else {
         const next = r.step_idx + 1;
         const last = next >= r.flow.length;
