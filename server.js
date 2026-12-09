@@ -4,7 +4,8 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const cookieParser = require('cookie-parser');
 const { pool, init } = require('./db');
-const { COMPANIES, BANKS, STEPS, ROLES, STATUS } = require('./config');
+const { COMPANIES, BANKS, STEPS, ROLES, STATUS, FINAL_STATUS, PAID_STATUSES } = require('./config');
+const UNPAID_PENDING = ['pending_finance', 'pending_exec', 'pending_cashier'];
 
 const SECRET = process.env.JWT_SECRET || 'change-me-' + (process.env.DATABASE_URL || '').length;
 if (!process.env.JWT_SECRET) console.warn('⚠ 未设置 JWT_SECRET，请在 Railway 变量里设置一个长随机字符串');
@@ -151,13 +152,13 @@ app.post('/api/bank-accounts/check', auth, wrap(async (req, res) => {
 function validateClaim(b, company) {
   const c = COMPANIES[company];
   if (!c) return 'Компани буруу / 公司不正确';
-  if (!c.categories.some((x) => x.code === b.category)) return 'Зардлын ангилал сонгоно уу / 请选择费用归属';
   if (!BANKS.includes(b.bank)) return 'Банк сонгоно уу / 请选择银行';
   if (!normName(b.account_name)) return 'Дансны нэр оруулна уу / 请填写收款户名';
   if (!/^\d{4,30}$/.test(normNo(b.account_no))) return 'Дансны дугаар буруу (зөвхөн тоо) / 账号格式不正确（只能是数字）';
   if (!Array.isArray(b.items) || b.items.length === 0) return 'Дор хаяж нэг зардал оруулна уу / 至少填写一笔费用';
   for (const [i, it] of b.items.entries()) {
     const n = i + 1;
+    if (!c.categories.some((x) => x.code === it.category)) return `${n}-р мөр: зардлын ангилал сонгоно уу / 第 ${n} 行：请选择费用归属`;
     if (!String(it.summary || '').trim()) return `${n}-р мөр: хураангуй бичнэ үү / 第 ${n} 行：请填写摘要`;
     const dt = String(it.expense_date || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || isNaN(Date.parse(dt))) return `${n}-р мөр: зардал гарсан огноог оруулна уу / 第 ${n} 行：请填写费用产生日期`;
@@ -181,13 +182,14 @@ async function saveItems(client, claimId, items, userId) {
     const amt = Math.round(Number(it.amount) * 100) / 100;
     total += amt;
     await client.query(
-      'INSERT INTO claim_items (claim_id, seq, summary, amount, has_ebarimt, no_receipt_reason, expense_date) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-      [claimId, i + 1, String(it.summary).trim(), amt, it.has_ebarimt, it.has_ebarimt ? null : String(it.no_receipt_reason).trim(), it.expense_date]
+      'INSERT INTO claim_items (claim_id, seq, summary, amount, has_ebarimt, no_receipt_reason, expense_date, category) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [claimId, i + 1, String(it.summary).trim(), amt, it.has_ebarimt, it.has_ebarimt ? null : String(it.no_receipt_reason).trim(), it.expense_date, it.category]
     );
     if (Array.isArray(it.photo_ids) && it.photo_ids.length)
       await client.query('UPDATE photos SET claim_id=$1, item_seq=$2 WHERE id = ANY($3) AND user_id=$4 AND claim_id IS NULL', [claimId, i + 1, it.photo_ids, userId]);
   }
-  await client.query('UPDATE claims SET total=$1 WHERE id=$2', [Math.round(total * 100) / 100, claimId]);
+  // 报销单上的「归属」= 第一笔费用的归属（列表显示用）
+  await client.query('UPDATE claims SET total=$1, category=$2 WHERE id=$3', [Math.round(total * 100) / 100, items[0].category, claimId]);
 }
 
 async function rememberAccount(client, userId, bank, name, no) {
@@ -201,7 +203,7 @@ async function rememberAccount(client, userId, bank, name, no) {
 async function getClaim(id) {
   const c = await pool.query('SELECT * FROM claims WHERE id=$1', [id]);
   if (!c.rows[0]) return null;
-  const items = await pool.query("SELECT seq, summary, amount, has_ebarimt, no_receipt_reason, to_char(expense_date,'YYYY-MM-DD') AS expense_date FROM claim_items WHERE claim_id=$1 ORDER BY seq", [id]);
+  const items = await pool.query("SELECT seq, summary, amount, has_ebarimt, no_receipt_reason, to_char(expense_date,'YYYY-MM-DD') AS expense_date, category FROM claim_items WHERE claim_id=$1 ORDER BY seq", [id]);
   const ph = await pool.query('SELECT id, item_seq FROM photos WHERE claim_id=$1 ORDER BY id', [id]);
   for (const it of items.rows) it.photos = ph.rows.filter((p) => p.item_seq === it.seq).map((p) => p.id);
   const hist = await pool.query('SELECT step, action, user_name, comment, created_at FROM approvals WHERE claim_id=$1 ORDER BY id', [id]);
@@ -210,7 +212,7 @@ async function getClaim(id) {
   hist.rows.forEach((h, i) => { if (h.action === 'submitted' || h.action === 'resubmitted') start = i; });
   const round = hist.rows.slice(start);
   const chain = STEPS.map((s) => {
-    const done = round.filter((h) => h.step === s.step && (h.action === 'approved' || h.action === 'paid' || h.action === 'rejected')).pop();
+    const done = round.filter((h) => h.step === s.step && h.action !== 'submitted' && h.action !== 'resubmitted').pop();
     return { ...s, done: done || null };
   });
   return { ...c.rows[0], items: items.rows, history: hist.rows, chain };
@@ -239,7 +241,7 @@ app.post('/api/claims', auth, wrap(async (req, res) => {
     const ins = await client.query(
       `INSERT INTO claims (company, claim_no, applicant_id, applicant_name, category, bank, account_name, account_no, account_warning, note, status, step)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending_finance',1) RETURNING id`,
-      [company, claimNo, req.user.id, req.user.name, b.category, b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null]
+      [company, claimNo, req.user.id, req.user.name, b.items[0].category, b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null]
     );
     const id = ins.rows[0].id;
     await saveItems(client, id, b.items, req.user.id);
@@ -272,9 +274,9 @@ app.put('/api/claims/:id', auth, wrap(async (req, res) => {
   try {
     await client.query('BEGIN');
     await client.query(
-      `UPDATE claims SET category=$1, bank=$2, account_name=$3, account_no=$4, account_warning=$5, note=$6,
-       status='pending_finance', step=1, updated_at=NOW() WHERE id=$7`,
-      [b.category, b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null, claim.id]
+      `UPDATE claims SET bank=$1, account_name=$2, account_no=$3, account_warning=$4, note=$5,
+       status='pending_finance', step=1, paid_at=NULL, updated_at=NOW() WHERE id=$6`,
+      [b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null, claim.id]
     );
     await saveItems(client, claim.id, b.items, req.user.id);
     await client.query("INSERT INTO approvals (claim_id, step, action, user_id, user_name) VALUES ($1,0,'resubmitted',$2,$3)", [claim.id, req.user.id, req.user.name]);
@@ -315,6 +317,7 @@ app.get('/api/claims', auth, wrap(async (req, res) => {
   const r = await pool.query(
     `SELECT id, claim_no, applicant_name, category, total, status, step, created_at, paid_at, account_warning IS NOT NULL AS has_warning,
       (SELECT summary FROM claim_items i WHERE i.claim_id=claims.id ORDER BY seq LIMIT 1) AS first_summary,
+      (SELECT array_agg(DISTINCT i.category) FROM claim_items i WHERE i.claim_id=claims.id) AS categories,
       (SELECT COUNT(*)::int FROM claim_items i WHERE i.claim_id=claims.id) AS item_count,
       (SELECT COUNT(*)::int FROM photos p WHERE p.claim_id=claims.id) AS photo_count
      FROM claims WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 500`,
@@ -342,9 +345,10 @@ app.get('/api/claims/:id', auth, wrap(async (req, res) => {
     return err(res, 403, 'Эрхгүй', '无权限');
   const cur = STEPS.find((s) => s.status === claim.status);
   claim.can_act = !!cur && hasRole(req.user, claim.company, cur.role);
+  claim.can_reject = claim.can_act && cur.can_reject;
   const mine = claim.applicant_id === req.user.id;
   claim.can_edit = mine && ['rejected', 'withdrawn'].includes(claim.status);
-  claim.can_withdraw = mine && claim.status.startsWith('pending_');
+  claim.can_withdraw = mine && UNPAID_PENDING.includes(claim.status);
   claim.can_cancel = mine && ['rejected', 'withdrawn'].includes(claim.status);
   res.json(claim);
 }));
@@ -357,6 +361,7 @@ async function act(req, res, kind) {
   if (!hasRole(req.user, claim.company, cur.role)) return err(res, 403, 'Та энэ шатыг батлах эрхгүй', '您没有这一步的审批权限');
   const comment = String(req.body.comment || '').trim() || null;
   if (kind === 'reject' && !comment) return err(res, 400, 'Буцаах шалтгаанаа бичнэ үү', '退回请填写原因');
+  if (kind === 'reject' && !cur.can_reject) return err(res, 400, 'Төлбөр хийгдсэн тул буцаах боломжгүй', '已经付款，不能退回');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -364,10 +369,13 @@ async function act(req, res, kind) {
     if (lock.rows[0].status !== claim.status) { await client.query('ROLLBACK'); return err(res, 409, 'Төлөв өөрчлөгдсөн, дахин ачаална уу', '状态已变化，请刷新'); }
     let action, status, step;
     if (kind === 'reject') { action = 'rejected'; status = 'rejected'; step = cur.step; }
-    else if (cur.step === 4) { action = 'paid'; status = 'paid'; step = 4; }
-    else { action = 'approved'; const nx = STEPS[cur.step]; status = nx.status; step = nx.step; }
+    else {
+      action = cur.action;
+      const nx = STEPS[cur.step]; // 下一步（数组下标 = 当前步骤号）
+      status = nx ? nx.status : FINAL_STATUS; step = nx ? nx.step : cur.step;
+    }
     await client.query(
-      `UPDATE claims SET status=$1, step=$2, updated_at=NOW() ${status === 'paid' ? ', paid_at=NOW()' : ''} WHERE id=$3`,
+      `UPDATE claims SET status=$1, step=$2, updated_at=NOW() ${action === 'paid' ? ', paid_at=NOW()' : ''} WHERE id=$3`,
       [status, step, claim.id]
     );
     await client.query('INSERT INTO approvals (claim_id, step, action, user_id, user_name, comment) VALUES ($1,$2,$3,$4,$5,$6)',
@@ -392,7 +400,7 @@ app.post('/api/claims/:id/withdraw', auth, wrap(async (req, res) => {
     const r = await client.query('SELECT applicant_id, status FROM claims WHERE id=$1 FOR UPDATE', [req.params.id]);
     const c = r.rows[0];
     if (!c || c.applicant_id !== req.user.id) { await client.query('ROLLBACK'); return err(res, 403, 'Зөвхөн өөрийн хүсэлтийг буцаан татна', '只能撤回自己的申请'); }
-    if (!c.status.startsWith('pending_')) { await client.query('ROLLBACK'); return err(res, 400, 'Энэ хүсэлтийг буцаан татах боломжгүй (төлөгдсөн эсвэл дууссан)', '该申请已付款或已结束，不能撤回'); }
+    if (!UNPAID_PENDING.includes(c.status)) { await client.query('ROLLBACK'); return err(res, 400, 'Энэ хүсэлтийг буцаан татах боломжгүй (төлөгдсөн эсвэл дууссан)', '该申请已付款或已结束，不能撤回'); }
     await client.query("UPDATE claims SET status='withdrawn', updated_at=NOW() WHERE id=$1", [req.params.id]);
     await client.query("INSERT INTO approvals (claim_id, step, action, user_id, user_name, comment) VALUES ($1,NULL,'withdrawn',$2,$3,$4)", [req.params.id, req.user.id, req.user.name, comment]);
     await client.query('COMMIT');
@@ -415,13 +423,16 @@ app.get('/api/summary', auth, wrap(async (req, res) => {
   const params = [company];
   let extra = " AND status <> 'cancelled'";
   if (req.query.month) { params.push(req.query.month); extra += ` AND to_char(created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM')=$2`; }
-  const agg = `COUNT(*)::int n, COALESCE(SUM(total),0) total,
-    COALESCE(SUM(total) FILTER (WHERE status='paid'),0) paid,
-    COALESCE(SUM(total) FILTER (WHERE status LIKE 'pending_%'),0) pending,
-    COALESCE(SUM(total) FILTER (WHERE status='rejected'),0) rejected`;
+  const PAID = PAID_STATUSES.map((x) => `'${x}'`).join(','), UNP = UNPAID_PENDING.map((x) => `'${x}'`).join(',');
+  const aggOf = (amt) => `COUNT(DISTINCT claims.id)::int n, COALESCE(SUM(${amt}),0) total,
+    COALESCE(SUM(${amt}) FILTER (WHERE status IN (${PAID})),0) paid,
+    COALESCE(SUM(${amt}) FILTER (WHERE status IN (${UNP})),0) pending,
+    COALESCE(SUM(${amt}) FILTER (WHERE status IN ('rejected','withdrawn')),0) rejected`;
+  const agg = aggOf('total');
   const all = await pool.query(`SELECT ${agg} FROM claims WHERE company=$1 ${extra}`, params);
   const byPerson = await pool.query(`SELECT applicant_name AS k, ${agg} FROM claims WHERE company=$1 ${extra} GROUP BY applicant_name ORDER BY SUM(total) DESC`, params);
-  const byCat = await pool.query(`SELECT category AS k, ${agg} FROM claims WHERE company=$1 ${extra} GROUP BY category ORDER BY SUM(total) DESC`, params);
+  // 按每一笔费用的归属统计
+  const byCat = await pool.query(`SELECT i.category AS k, ${aggOf('i.amount')} FROM claim_items i JOIN claims ON claims.id=i.claim_id WHERE company=$1 ${extra.replace(/created_at/g, 'claims.created_at')} GROUP BY i.category ORDER BY SUM(i.amount) DESC`, params);
   const byStatus = await pool.query(`SELECT status AS k, COUNT(*)::int n, COALESCE(SUM(total),0) total FROM claims WHERE company=$1 ${extra} GROUP BY status`, params);
   res.json({ all: all.rows[0], byPerson: byPerson.rows, byCat: byCat.rows, byStatus: byStatus.rows });
 }));
@@ -455,7 +466,7 @@ app.get('/api/export.csv', auth, wrap(async (req, res) => {
   let extra = '';
   if (req.query.month) { params.push(req.query.month); extra = ` AND to_char(c.created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM')=$2`; }
   const r = await pool.query(
-    `SELECT c.claim_no, to_char(c.created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM-DD') d, c.applicant_name, c.category, i.seq, to_char(i.expense_date,'YYYY-MM-DD') ed, i.summary, i.amount,
+    `SELECT c.claim_no, to_char(c.created_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM-DD') d, c.applicant_name, i.category, i.seq, to_char(i.expense_date,'YYYY-MM-DD') ed, i.summary, i.amount,
        i.has_ebarimt, i.no_receipt_reason, c.bank, c.account_name, c.account_no, c.status,
        to_char(c.paid_at AT TIME ZONE 'Asia/Ulaanbaatar','YYYY-MM-DD') p
      FROM claims c JOIN claim_items i ON i.claim_id=c.id WHERE c.company=$1 ${extra} ORDER BY c.claim_no, i.seq`, params);
@@ -546,7 +557,7 @@ const fs = require('fs');
 const PUB = fs.existsSync(path.join(__dirname, 'public', 'index.html')) ? path.join(__dirname, 'public') : __dirname;
 const FRONT = ['app.js', 'style.css', 'sw.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 app.get(FRONT.map((f) => '/' + f), (req, res) => res.sendFile(path.join(PUB, req.path.slice(1))));
-app.get(['/', '/aj', '/be', '/AJ', '/BE', '/index.html'], (req, res) => res.sendFile(path.join(PUB, 'index.html')));
+app.get(['/', '/aj', '/be', '/gw', '/AJ', '/BE', '/GW', '/index.html'], (req, res) => res.sendFile(path.join(PUB, 'index.html')));
 
 const PORT = process.env.PORT || 3000;
 init().then(() => app.listen(PORT, () => console.log('报销审批系统已启动 / Систем ажиллаж байна :' + PORT)))

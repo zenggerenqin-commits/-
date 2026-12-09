@@ -1,6 +1,6 @@
 const { Pool } = require('pg');
 const bcrypt = require('bcryptjs');
-const { SEED_USERS } = require('./config');
+const { SEED_USERS, STEPS, GW_ROLE_GRANTS } = require('./config');
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -131,6 +131,41 @@ async function init() {
     for (const [company, roles] of Object.entries(u.roles)) for (const role of roles)
       await pool.query('INSERT INTO user_roles VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [r.rows[0].id, company, role]);
     console.log('已补建账号 ' + u.name);
+  }
+
+  // ---------- 一次性升级（每个版本只执行一次） ----------
+  await pool.query('CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT)');
+  const done = async (k) => (await pool.query('SELECT 1 FROM app_meta WHERE key=$1', [k])).rows.length > 0;
+  const mark = (k) => pool.query("INSERT INTO app_meta VALUES ($1,'1') ON CONFLICT DO NOTHING", [k]);
+
+  // v2：费用归属改为每一笔费用单独选择
+  await pool.query('ALTER TABLE claim_items ADD COLUMN IF NOT EXISTS category TEXT');
+  await pool.query('UPDATE claim_items i SET category=c.category FROM claims c WHERE c.id=i.claim_id AND i.category IS NULL');
+
+  // v2：审批顺序改为 财务经理 → 执行经理 → 出纳付款 → 会计入账 → 归档
+  if (!(await done('flow_v2'))) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // 旧流程会计在出纳之前：待会计的单子还没付款，改成待出纳付款；已付款的单子改成待会计入账（会计已审核过，入账后归档）
+      await client.query("UPDATE claims SET status='pending_cashier' WHERE status='pending_accountant'");
+      await client.query("UPDATE claims SET status='pending_accountant' WHERE status='paid'");
+      for (const s of STEPS) await client.query('UPDATE claims SET step=$1 WHERE status=$2', [s.step, s.status]);
+      // 旧审批记录：旧 4=出纳 → 新 3；旧 3=会计（付款前的审核）保留在操作记录里，不再算作新流程的一步
+      await client.query('UPDATE approvals SET step = CASE step WHEN 3 THEN NULL WHEN 4 THEN 3 END WHERE step IN (3,4)');
+      await client.query("INSERT INTO app_meta VALUES ('flow_v2','1')");
+      await client.query('COMMIT');
+      console.log('已升级审批流程 v2');
+    } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+  }
+
+  // v2：新增 Гэр Варм 公司，给已有账号补加角色
+  if (!(await done('gw_roles'))) {
+    for (const [name, role] of GW_ROLE_GRANTS) {
+      const u = await pool.query('SELECT id FROM users WHERE LOWER(name)=LOWER($1)', [name]);
+      if (u.rows[0]) await pool.query("INSERT INTO user_roles VALUES ($1,'GW',$2) ON CONFLICT DO NOTHING", [u.rows[0].id, role]);
+    }
+    await mark('gw_roles');
   }
 }
 
