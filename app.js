@@ -26,11 +26,21 @@ const langSwitch = () => `<div class="seg small langsw"><button type="button" da
 const bindLang = () => document.querySelectorAll('[data-lang]').forEach((b) => b.onclick = () => setLang(b.dataset.lang));
 applyLang();
 
+function takeAfterLogin() {
+  let h = null;
+  try { h = sessionStorage.getItem('afterLogin'); sessionStorage.removeItem('afterLogin'); } catch {}
+  return h || '#/company';
+}
+
 async function api(method, url, body) {
   const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
   let data = null;
   try { data = await r.json(); } catch {}
-  if (r.status === 401 && !url.includes('/login')) { S.me = null; go('#/login'); throw new Error('401'); }
+  if (r.status === 401 && !url.includes('/login')) {
+    // 记住要打开的单子，登录后直接跳过去（别人转发来的链接）
+    if (/^#\/c\//.test(location.hash)) { try { sessionStorage.setItem('afterLogin', location.hash); } catch {} }
+    S.me = null; go('#/login'); throw new Error('401');
+  }
   if (data && Array.isArray(data.warnings)) data.warnings = data.warnings.map(tr);
   if (!r.ok) { const e = new Error(tr((data && data.error) || ('HTTP ' + r.status))); e.status = r.status; e.data = data; throw e; }
   return data;
@@ -143,7 +153,7 @@ function viewLogin() {
       S.me = await api('GET', '/api/me');
       ls.set('recentUsers', [S.me.name, ...recent.filter((n) => n.toLowerCase() !== S.me.name.toLowerCase())].slice(0, 6));
       S.company = null;
-      go(S.me.must_change ? '#/password' : '#/company');
+      go(S.me.must_change ? '#/password' : takeAfterLogin());
     } catch (er) {
       document.getElementById('lerr').innerHTML = `<div class="alert bad">${esc(er.message)}</div>`;
     }
@@ -216,7 +226,7 @@ function viewPassword() {
       await api('POST', '/api/me/password', { old_password: document.getElementById('p0').value, new_password: p1 });
       S.me.must_change = false;
       toast('✓ ' + L('Хадгаллаа', '已保存'));
-      go(S.company ? '#/c/' + S.company : '#/company');
+      go(S.company ? '#/c/' + S.company : takeAfterLogin());
     } catch (er) { document.getElementById('perr').innerHTML = `<div class="alert bad">${esc(er.message)}</div>`; }
   };
 }
@@ -537,6 +547,32 @@ function chainHtml(c, isReq) {
 const ACT_MAP = { submitted: ['Илгээсэн', '提交'], resubmitted: ['Дахин илгээсэн', '重新提交'], approved: ['Баталсан', '审批通过'], rejected: ['Буцаасан', '退回'], paid: ['Төлсөн', '已付款'], booked: ['Бүртгэлд авсан', '已入账'], archived: ['Архивласан', '已归档'], forwarded: ['Хянуулахаар илгээсэн', '转交他人审批'], fwd_approved: ['Хянаж баталсан', '转交审批同意'], issued: ['Бараа гаргасан', '已出库'], cancelled: ['Цуцалсан', '作废'], withdrawn: ['Буцаан татсан', '撤回'] };
 const histHtml = (hist) => hist.map((h) => `<div>${fmtDT(h.created_at)} · <b>${esc(h.user_name)}</b> · ${T(...(ACT_MAP[h.action] || [h.action, h.action]))}${h.target_name ? ' → <b>' + esc(h.target_name) + '</b>' : ''}${h.comment ? ' — ' + esc(h.comment) : ''}</div>`).join('');
 
+// ================== 转发申请链接（微信、Viber 等） ==================
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch {}
+  try { const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch { return false; }
+}
+function shareDialog(title, text, url) {
+  const full = text + '\n' + url;
+  const e = encodeURIComponent;
+  modal(`<h3>📤 ${T('Хүсэлтээ илгээх', '转发申请给审批人')}</h3>
+    <div class="alert info" style="white-space:pre-wrap;word-break:break-all">${esc(full)}</div>
+    <div class="sharegrid">
+      ${navigator.share ? `<button class="btn" id="shs">📱 ${T('Утасны апп-аар', '用手机应用转发')}<span class="zh" style="display:block;margin:0">${T('WeChat, Viber, Messenger…', '微信、Viber、Messenger…')}</span></button>` : ''}
+      <a class="btn light" href="viber://forward?text=${e(full)}">💜 Viber</a>
+      <a class="btn light" href="https://wa.me/?text=${e(full)}" target="_blank" rel="noopener">💬 WhatsApp</a>
+      <a class="btn light" href="https://t.me/share/url?url=${e(url)}&text=${e(text)}" target="_blank" rel="noopener">✈️ Telegram</a>
+      <button class="btn light" id="shc">📋 ${T('Хуулах (WeChat-д буулгах)', '复制（粘贴到微信）')}</button>
+    </div>
+    <p class="zh" style="margin:10px 0 0">${T('Хүлээн авагч холбоосыг нээгээд нэвтэрвэл шууд энэ хүсэлт гарч ирнэ.', '对方点开链接、登录后，会直接打开这张单子。')}</p>
+    <p><button class="btn ghost block" id="shx">${T('Хаах', '关闭')}</button></p>`);
+  document.getElementById('shx').onclick = closeModal;
+  document.getElementById('shc').onclick = async () => { toast((await copyText(full)) ? '✓ ' + L('Хуулсан', '已复制，去微信里粘贴发送') : L('Хуулж чадсангүй', '复制失败')); };
+  const shs = document.getElementById('shs');
+  if (shs) shs.onclick = async () => { try { await navigator.share({ title, text, url }); closeModal(); } catch (er) { if (er && er.name !== 'AbortError') toast(L('Хуваалцаж чадсангүй', '无法打开分享')); } };
+}
+const linkTo = (hash) => location.origin + '/' + hash;
+
 // 打印报销单 / 审批单里的转发加签行
 const printFwd = (c, key, before) => (c.forwards || []).filter((f) => f.after === key).map((f) => `<tr><td>↪ ${before ? 'Хянуулсан<span class="zh">转交审批</span>' : 'Дамжуулсан<span class="zh">转发加签</span>'} <small>(${esc(f.by)} →)</small></td><td>${esc(f.to)}</td><td class="c">${
   f.state === 'fwd_approved' ? '<span class="stamp">APPROVED</span><br>Баталсан<span class="zh">已批准</span>' : f.state === 'rejected' ? '<span class="stamp rej">REJECTED</span><br>Буцаасан<span class="zh">退回</span>' : f.state === 'pending' ? 'Хүлээгдэж байна<br><span class="zh">待审批</span>' : '—'
@@ -602,6 +638,7 @@ async function viewClaim(id) {
     </div>` : ''}
     <div class="actions" style="margin-bottom:12px">
       ${c.can_edit ? `<button class="btn" data-go="#/c/${S.company}/edit/${c.id}">✎ ${T('Засаад дахин илгээх', '修改并重新提交')}</button>` : ''}
+      <button class="btn light" id="share">📤 ${T('Илгээх', '转发给审批人')}</button>
       <button class="btn light" data-go="#/c/${S.company}/print/${c.id}">🖨 ${T('Хэвлэх хуудас', '打印报销单')}</button>
       ${c.can_withdraw ? `<button class="btn ghost" id="wd" style="color:var(--warn);border-color:var(--warn)">↩ ${T('Буцаан татах', '撤回申请')}</button>` : ''}
       ${c.can_cancel ? `<button class="btn ghost" id="cx">${T('Бүр мөсөн цуцлах', '作废申请')}</button>` : ''}
@@ -612,6 +649,12 @@ async function viewClaim(id) {
   </div>`;
   bindCommon();
   $app.querySelectorAll('[data-view]').forEach((im) => im.onclick = () => viewPhotos(allPh, +im.dataset.view));
+  document.getElementById('share').onclick = () => {
+    const who = c.fwd_user_name || (curStep ? L(curStep.mn, curStep.zh, ' / ') : '');
+    const text = `${L('Зардлын хүсэлт', '报销申请', ' / ')} ${c.claim_no} · ${c.applicant_name} · ${money(c.total, c.currency)}\n${(c.items[0] || {}).summary || ''}${c.items.length > 1 ? ` (+${c.items.length - 1})` : ''}` +
+      (curStep ? `\n${L('Батлах', '请审批', ' / ')}: ${who}` : `\n${L(S.meta.status[c.status].mn, S.meta.status[c.status].zh, ' / ')}`);
+    shareDialog(c.claim_no, text, linkTo(`#/c/${c.company}/claim/${c.id}`));
+  };
   const cp = document.getElementById('cp');
   if (cp) cp.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(c.account_no).then(() => toast('✓ ' + L('Хуулсан', '已复制'))); };
   const doAct = async (kind) => {
@@ -1020,6 +1063,7 @@ async function viewReq(id) {
     </div>` : ''}
     <div class="actions" style="margin-bottom:12px">
       ${r.can_edit ? `<button class="btn" data-go="#/c/${r.company}/r/${r.type}/edit/${r.id}">✎ ${T('Засаад дахин илгээх', '修改并重新提交')}</button>` : ''}
+      <button class="btn light" id="share">📤 ${T('Илгээх', '转发给审批人')}</button>
       <button class="btn light" data-go="#/c/${r.company}/rprint/${r.id}">🖨 ${T('Хэвлэх хуудас', '打印单据')}</button>
       ${r.can_withdraw ? `<button class="btn ghost" id="wd" style="color:var(--warn);border-color:var(--warn)">↩ ${T('Буцаан татах', '撤回申请')}</button>` : ''}
       ${r.can_cancel ? `<button class="btn ghost" id="cx">${T('Бүр мөсөн цуцлах', '作废申请')}</button>` : ''}
@@ -1028,6 +1072,14 @@ async function viewReq(id) {
   </div>`;
   bindCommon();
   $app.querySelectorAll('[data-view]').forEach((im) => im.onclick = () => viewPhotos(r.photos, +im.dataset.view));
+  document.getElementById('share').onclick = () => {
+    const d = r.data;
+    const first = d.title || (d.items && d.items[0] ? tr(d.items[0].name) + (d.items.length > 1 ? ` (+${d.items.length - 1})` : '') : '');
+    const who = r.fwd_user_name || (cur ? L(cur.mn, cur.zh, ' / ') : '');
+    const text = `${L(t.mn, t.zh, ' / ')} ${r.req_no} · ${r.applicant_name}${Number(r.total) ? ' · ' + money(r.total, d.currency) : ''}\n${first}` +
+      (r.status === 'pending' ? `\n${L('Батлах', '请审批', ' / ')}: ${who}` : '');
+    shareDialog(r.req_no, text, linkTo(`#/c/${r.company}/req/${r.id}`));
+  };
   const doAct = async (kind) => {
     const comment = document.getElementById('cm').value.trim();
     if (kind === 'reject' && !comment) { toast(L('Буцаах шалтгаанаа бичнэ үү', '请填写退回原因')); document.getElementById('cm').focus(); return; }

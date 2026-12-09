@@ -220,3 +220,9 @@ body.noph .photos-sheet { display: none; }
 .st.fwd.done .dot { background: #6b4bb5; color: #fff; }
 .st.fwd.cur .dot { background: #6b4bb5; color: #fff; box-shadow: 0 0 0 4px #ece6fa; }
 .st.fwd.rej .dot { background: var(--bad); color: #fff; }
+
+/* 转发申请 */
+.sharegrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sharegrid #shs { grid-column: 1 / -1; flex-direction: column; }
+.sharegrid #shc { grid-column: 1 / -1; }
+.sharegrid a.btn { text-decoration: none; }
