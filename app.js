@@ -272,7 +272,7 @@ async function viewList() {
   const f = S.filters;
   $app.innerHTML = `${topBar()}<div class="wrap">
     ${moduleBar('EXP')}
-    ${isViewer() && !S.me.is_admin ? '' : `<p style="margin-top:0"><button class="btn block" data-go="#/c/${S.company}/new">＋ ${T('Шинэ зардлын хүсэлт', '新建报销申请')}</button></p>`}
+    ${isViewer() && !S.me.is_admin ? '' : `<p style="margin-top:0"><button class="btn block" data-go="#/c/${S.company}/new">＋ ${T('Шинэ төлбөрийн даалгавар', '新建报销申请')}</button></p>`}
     ${S.me.pending_users ? `<div class="alert warn" style="cursor:pointer" data-go="#/admin">👤 ${T(S.me.pending_users + ' шинэ бүртгэл зөвшөөрөл хүлээж байна', '有 ' + S.me.pending_users + ' 个新员工注册等待批准')} ›</div>` : ''}
     <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${k === 'todo' && cnt.todo ? `<span class="badge">${cnt.todo}</span>` : ''}${k === 'mine' && cnt.rejected ? `<span class="badge">${cnt.rejected}</span>` : ''}</button>`).join('')}</div>
     ${S.tab === 'sum' ? `<div class="filters"><input type="month" id="sm" value="${esc(f.month || '')}"><select id="scur">${S.meta.currencies.map((x) => `<option value="${x.code}" ${(f.cur || 'MNT') === x.code ? 'selected' : ''}>${x.sym} ${L(x.mn, x.zh)}</option>`).join('')}</select></div>` : ''}
@@ -651,7 +651,7 @@ async function viewClaim(id) {
   $app.querySelectorAll('[data-view]').forEach((im) => im.onclick = () => viewPhotos(allPh, +im.dataset.view));
   document.getElementById('share').onclick = () => {
     const who = c.fwd_user_name || (curStep ? L(curStep.mn, curStep.zh, ' / ') : '');
-    const text = `${L('Зардлын хүсэлт', '报销申请', ' / ')} ${c.claim_no} · ${c.applicant_name} · ${money(c.total, c.currency)}\n${(c.items[0] || {}).summary || ''}${c.items.length > 1 ? ` (+${c.items.length - 1})` : ''}` +
+    const text = `${L('Төлбөрийн даалгавар', '报销申请', ' / ')} ${c.claim_no} · ${c.applicant_name} · ${money(c.total, c.currency)}\n${(c.items[0] || {}).summary || ''}${c.items.length > 1 ? ` (+${c.items.length - 1})` : ''}` +
       (curStep ? `\n${L('Батлах', '请审批', ' / ')}: ${who}` : `\n${L(S.meta.status[c.status].mn, S.meta.status[c.status].zh, ' / ')}`);
     shareDialog(c.claim_no, text, linkTo(`#/c/${c.company}/claim/${c.id}`));
   };
@@ -702,7 +702,7 @@ async function viewPrint(id) {
   $app.innerHTML = `<div class="print-bar"><button class="btn ghost" data-go="#/c/${c.company}/claim/${c.id}">‹ ${T('Буцах', '返回')}</button><button class="btn" id="pr">🖨 ${T('Хэвлэх / PDF хадгалах', '打印 / 存为 PDF')}</button>${hasPh ? `<label class="btn ghost" style="font-weight:400"><input type="checkbox" id="pph" checked style="margin-right:6px">📷 ${T('Зураг хэвлэх', '打印照片')}</label>` : ''}</div>
   <div class="sheet">
     <div class="co-name">${esc(comp.mn)}</div>
-    <h1>ЗАРДАЛ НӨХӨН ОЛГОХ ХУУДАС<span class="zh">费 用 报 销 单</span></h1>
+    <h1>ТӨЛБӨРИЙН ДААЛГАВАР<span class="zh">费 用 报 销 单</span></h1>
     <div class="hdr"><span>Дугаар<span class="zh">单号</span>: <b>${esc(c.claim_no)}</b></span><span>Хүсэлт гаргасан<span class="zh">申请日期</span>: <b>${fmtD(c.created_at)}</b></span><span>Төлөв<span class="zh">状态</span>: <b>${st.mn} ${Z(st.zh)}</b></span></div>
     <table>
       <tr><td class="lbl">Хүсэлт гаргагч<span class="zh">申请人</span></td><td><b>${esc(c.applicant_name)}</b></td><td class="lbl">Нийт дүн<span class="zh">合计</span></td><td><b>${money(c.total, c.currency)}</b></td></tr>
@@ -798,10 +798,10 @@ function userForm(u) {
 
 // ================== 模块切换：报销 / 出库 / 采购 / 其他 ==================
 const MODULES = [
-  { key: 'EXP', mn: 'Зардал', zh: '报销', icon: '🧾' },
-  { key: 'OUT', mn: 'Зарлага', zh: '出库', icon: '📦' },
+  { key: 'EXP', mn: 'Төлбөрийн даалгавар', zh: '报销', icon: '🧾' },
+  { key: 'OUT', mn: 'Бараа материалын борлуулалтын даалгавар', zh: '出库', icon: '📦' },
   { key: 'PUR', mn: 'Худалдан авалт', zh: '采购', icon: '🛒' },
-  { key: 'OTH', mn: 'Бусад', zh: '其他', icon: '📝' },
+  { key: 'OTH', mn: 'Бусад даалгавар', zh: '其他', icon: '📝' },
 ];
 async function loadAllCounts() {
   try {

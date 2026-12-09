@@ -161,9 +161,9 @@ const STEP_ISSUE = S({ role: 'applicant', mn: 'Нярав — бараа гар�
 const STEP_ARCHIVE = S({ role: 'accountant', mn: 'Нягтлан — архив', zh: '会计归档', action: 'archived', stamp: 'ARCHIVED', done_mn: 'Архивласан', done_zh: '已归档', btn_mn: 'Архивласан', btn_zh: '确认已归档', post: true });
 
 const REQ_TYPES = {
-  OUT: { code: 'OUT', mn: 'Бараа зарлагадах', zh: '出库审批', title_mn: 'БАРАА ЗАРЛАГАДАХ ХУУДАС', title_zh: '出 库 单', creator: 'storekeeper', see: ['storekeeper'] },
+  OUT: { code: 'OUT', mn: 'Бараа материалын борлуулалтын даалгавар', zh: '出库审批', title_mn: 'БАРАА МАТЕРИАЛЫН БОРЛУУЛАЛТЫН ДААЛГАВАР', title_zh: '出 库 单', creator: 'storekeeper', see: ['storekeeper'] },
   PUR: { code: 'PUR', mn: 'Худалдан авалт', zh: '采购审批', title_mn: 'ХУДАЛДАН АВАЛТЫН ХҮСЭЛТ', title_zh: '采 购 申 请 单', creator: null, see: ['parent'] },
-  OTH: { code: 'OTH', mn: 'Бусад хүсэлт', zh: '其他审批', title_mn: 'ХҮСЭЛТ', title_zh: '审 批 单', creator: null, see: [] },
+  OTH: { code: 'OTH', mn: 'Бусад даалгавар', zh: '其他审批', title_mn: 'БУСАД ДААЛГАВАР', title_zh: '审 批 单', creator: null, see: [] },
 };
 function buildFlow(type, data) {
   if (type === 'OUT') return [STEP_FIN, STEP_EXEC, STEP_ISSUE, STEP_ARCHIVE];
