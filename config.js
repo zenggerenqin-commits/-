@@ -68,6 +68,8 @@ const ROLES = {
   cashier: { mn: 'Кассир', zh: '出纳' },
   accountant: { mn: 'Нягтлан бодогч', zh: '会计' },
   viewer: { mn: 'Захирал (зөвхөн харах)', zh: '老板（只查看）' },
+  storekeeper: { mn: 'Нярав', zh: '库管' },
+  parent: { mn: 'Эх компани (гадаад худалдан авалт)', zh: '母公司审批（国外采购）' },
 };
 
 const STATUS = {
@@ -94,6 +96,7 @@ const SEED_USERS = [
   { name: 'Кассир', roles: { AJ: ['cashier'], BE: ['cashier'] } },
   { name: 'Mei Hua', ensure: true, roles: { GW: ['cashier'] } },
   { name: 'Boss', ensure: true, roles: { AJ: ['viewer'], BE: ['viewer'], GW: ['viewer'] } },
+  { name: 'Bagana', ensure: true, roles: { AJ: ['parent'], BE: ['parent'], GW: ['parent'] } },
 ];
 
 // 已部署的系统升级时，给已有账号补加 Гэр Варм 的角色（只加一次，账号不存在就跳过）
@@ -101,4 +104,74 @@ const GW_ROLE_GRANTS = [
   ['Admin', 'member'], ['Ренчин', 'finance'], ['Ринчен', 'finance'], ['Батдэлгэр', 'accountant'], ['Boss', 'viewer'],
 ];
 
-module.exports = { COMPANIES, BANKS, STEPS, ROLES, STATUS, SEED_USERS, FINAL_STATUS, PAID_STATUSES, GW_ROLE_GRANTS };
+// ================== 出库 / 采购 / 其他 审批 ==================
+const U = (mn, zh) => ({ mn, zh });
+const KG = U('кг', 'kg'), PCS = U('ширхэг', '个'), SET = U('ширхэг', '台'), BAG = U('шуудай', '袋');
+// 出库产品清单（OTHER = 其他，手填名称）
+const PRODUCTS = {
+  AJ: [
+    { code: 'TRAY31', mn: 'Өндөгний тавиур 31×31', zh: '蛋托大 31×31', unit: PCS },
+    { code: 'TRAY29', mn: 'Өндөгний тавиур 29×29', zh: '蛋托小 29×29', unit: PCS },
+    { code: 'CARTON', mn: 'Цаасан хайрцаг', zh: '纸箱', unit: PCS, spec: true },
+  ],
+  BE: [
+    { code: 'WHEAT', mn: 'Улаан буудай', zh: '小麦', unit: BAG },
+    { code: 'RAPESEED', mn: 'Рапсын үр', zh: '菜籽', unit: KG },
+    { code: 'SUNSEED', mn: 'Тосны наранцэцгийн үр', zh: '油葵', unit: KG },
+    { code: 'RAPEOIL', mn: 'Рапсын тос', zh: '菜籽油', unit: KG },
+    { code: 'SUNOIL', mn: 'Наранцэцгийн тос', zh: '葵花油', unit: KG },
+    { code: 'RAPECAKE', mn: 'Рапсын шахдас', zh: '菜籽饼', unit: KG },
+    { code: 'SUNCAKE', mn: 'Наранцэцгийн шахдас', zh: '葵花饼', unit: KG },
+    { code: 'PREMIX', mn: 'Премикс', zh: '预混料', unit: KG },
+    { code: 'SOYMEAL', mn: 'Шар буурцгийн шахдас', zh: '豆粕', unit: KG },
+    { code: 'DAIRY_BASIC', mn: 'Саалийн үхрийн энгийн тэжээл', zh: '奶牛低端料', unit: KG },
+    { code: 'DAIRY_FERM', mn: 'Саалийн үхрийн исгэсэн тэжээл', zh: '奶牛发酵料', unit: KG },
+    { code: 'DAIRY_CORN', mn: 'Саалийн үхрийн эрдэнэ шишийн бүрэн тэжээл', zh: '奶牛玉米全价料', unit: KG },
+    { code: 'DAIRY_CONC', mn: 'Саалийн үхрийн өтгөрүүлсэн тэжээл', zh: '奶牛浓缩料', unit: KG },
+    { code: 'BEEF_FULL', mn: 'Махны үхрийн бүрэн тэжээл', zh: '肉牛全价料', unit: KG },
+    { code: 'BEEF_CONC', mn: 'Махны үхрийн өтгөрүүлсэн тэжээл', zh: '肉牛浓缩料', unit: KG },
+  ],
+  GW: [
+    { code: 'H16', mn: 'Байшингийн халаагуур 1.6KW', zh: '电暖器 1.6KW', unit: SET },
+    { code: 'H24', mn: 'Байшингийн халаагуур 2.4KW', zh: '电暖器 2.4KW', unit: SET },
+    { code: 'H32', mn: 'Байшингийн халаагуур 3.2KW', zh: '电暖器 3.2KW', unit: SET },
+    { code: 'HGER', mn: 'Гэрийн халаагуур', zh: '蒙古包电暖器', unit: SET },
+  ],
+};
+const OTHER_PRODUCT = { code: 'OTHER', mn: 'Бусад (нэрийг бичих)', zh: '其他（手填名称）', unit: null, spec: true, free: true };
+
+const OUT_PURPOSES = [
+  { code: 'SALE', mn: 'Борлуулалт', zh: '销售' },
+  { code: 'USE', mn: 'Дотоод хэрэглээ', zh: '内部使用' },
+  { code: 'SAMPLE', mn: 'Дээж', zh: '样品' },
+  { code: 'OTHER', mn: 'Бусад', zh: '其他' },
+];
+const ORIGINS = [
+  { code: 'MN', mn: 'Монгол улсын дотоод', zh: '蒙古国境内', foreign: false },
+  { code: 'CN', mn: 'Хятад', zh: '中国', foreign: true },
+  { code: 'RU', mn: 'Орос', zh: '俄罗斯', foreign: true },
+  { code: 'OTHER', mn: 'Бусад улс', zh: '其他国家', foreign: true },
+];
+
+const S = (o) => ({ action: 'approved', stamp: 'APPROVED', done_mn: 'Баталсан', done_zh: '已批准', btn_mn: 'Батлах', btn_zh: '同意', ...o });
+const STEP_FIN = S({ role: 'finance', mn: 'Санхүүгийн захирал', zh: '财务经理' });
+const STEP_EXEC = S({ role: 'exec', mn: 'Гүйцэтгэх захирал', zh: '执行经理' });
+const STEP_PARENT = S({ role: 'parent', mn: 'Эх компани', zh: '母公司审批' });
+const STEP_ISSUE = S({ role: 'applicant', mn: 'Нярав — бараа гаргах', zh: '库管出库', action: 'issued', stamp: 'ISSUED', done_mn: 'Гаргасан', done_zh: '已出库', btn_mn: 'Бараа гаргасан', btn_zh: '确认已出库', post: true });
+const STEP_ARCHIVE = S({ role: 'accountant', mn: 'Нягтлан — архив', zh: '会计归档', action: 'archived', stamp: 'ARCHIVED', done_mn: 'Архивласан', done_zh: '已归档', btn_mn: 'Архивласан', btn_zh: '确认已归档', post: true });
+
+const REQ_TYPES = {
+  OUT: { code: 'OUT', mn: 'Бараа зарлагадах', zh: '出库审批', title_mn: 'БАРАА ЗАРЛАГАДАХ ХУУДАС', title_zh: '出 库 单', creator: 'storekeeper', see: ['storekeeper'] },
+  PUR: { code: 'PUR', mn: 'Худалдан авалт', zh: '采购审批', title_mn: 'ХУДАЛДАН АВАЛТЫН ХҮСЭЛТ', title_zh: '采 购 申 请 单', creator: null, see: ['parent'] },
+  OTH: { code: 'OTH', mn: 'Бусад хүсэлт', zh: '其他审批', title_mn: 'ХҮСЭЛТ', title_zh: '审 批 单', creator: null, see: [] },
+};
+function buildFlow(type, data) {
+  if (type === 'OUT') return [STEP_FIN, STEP_EXEC, STEP_ISSUE, STEP_ARCHIVE];
+  if (type === 'PUR') {
+    const o = ORIGINS.find((x) => x.code === data.origin);
+    return o && o.foreign ? [STEP_FIN, STEP_EXEC, STEP_PARENT] : [STEP_FIN, STEP_EXEC];
+  }
+  return [STEP_EXEC];
+}
+
+module.exports = { PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES, buildFlow, COMPANIES, BANKS, STEPS, ROLES, STATUS, SEED_USERS, FINAL_STATUS, PAID_STATUSES, GW_ROLE_GRANTS };

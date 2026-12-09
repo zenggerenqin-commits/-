@@ -206,3 +206,17 @@ body.mn-only .zh { display: none !important; }
 .pgrid img { display: block; width: 100%; max-height: 115mm; object-fit: contain; }
 .pgrid figcaption { font-size: 10.5px; margin-top: 3px; }
 body.noph .photos-sheet { display: none; }
+
+/* 模块切换 */
+.mods { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+.mods button { position: relative; border: 1.5px solid var(--line); background: var(--card); border-radius: 12px; padding: 8px 2px 7px; cursor: pointer; font-size: 12.5px; line-height: 1.2; text-align: center; }
+.mods button .ic { display: block; font-size: 20px; margin-bottom: 2px; }
+.mods button .zh { display: block; margin: 1px 0 0; font-size: 11px; }
+.mods button.on { border-color: var(--c); background: var(--c-soft); color: var(--c); font-weight: 600; }
+.mods .badge { position: absolute; top: 3px; right: 3px; margin: 0; }
+/* 转发加签 */
+.st.fwd { margin-left: 20px; }
+.st.fwd .dot { background: #ece6fa; color: #6b4bb5; font-size: 14px; }
+.st.fwd.done .dot { background: #6b4bb5; color: #fff; }
+.st.fwd.cur .dot { background: #6b4bb5; color: #fff; box-shadow: 0 0 0 4px #ece6fa; }
+.st.fwd.rej .dot { background: var(--bad); color: #fff; }

@@ -103,7 +103,6 @@ async function init() {
   )`);
   await pool.query('CREATE INDEX IF NOT EXISTS photos_claim ON photos (claim_id)');
   // 清理上传了但没有提交的照片（超过 2 天）
-  await pool.query("DELETE FROM photos WHERE claim_id IS NULL AND created_at < NOW() - INTERVAL '2 days'");
   const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM users');
   if (rows[0].n === 0) {
     const initPw = process.env.INIT_PASSWORD || '123456';
@@ -132,6 +131,49 @@ async function init() {
       await pool.query('INSERT INTO user_roles VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [r.rows[0].id, company, role]);
     console.log('已补建账号 ' + u.name);
   }
+
+  // v3：转发加签 + 出库/采购/其他审批
+  await pool.query(`
+    ALTER TABLE claims ADD COLUMN IF NOT EXISTS fwd_user_id INT;
+    ALTER TABLE claims ADD COLUMN IF NOT EXISTS fwd_user_name TEXT;
+    ALTER TABLE claims ADD COLUMN IF NOT EXISTS fwd_after INT;
+    ALTER TABLE approvals ADD COLUMN IF NOT EXISTS fwd_after INT;
+    ALTER TABLE approvals ADD COLUMN IF NOT EXISTS target_name TEXT;
+    CREATE TABLE IF NOT EXISTS requests (
+      id SERIAL PRIMARY KEY,
+      company TEXT NOT NULL,
+      type TEXT NOT NULL,
+      req_no TEXT NOT NULL UNIQUE,
+      applicant_id INT NOT NULL REFERENCES users(id),
+      applicant_name TEXT NOT NULL,
+      status TEXT NOT NULL,
+      step_idx INT NOT NULL DEFAULT 0,
+      flow JSONB NOT NULL,
+      data JSONB NOT NULL,
+      total NUMERIC(16,2) NOT NULL DEFAULT 0,
+      fwd_user_id INT,
+      fwd_user_name TEXT,
+      fwd_after INT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS requests_company ON requests (company, type, status);
+    CREATE TABLE IF NOT EXISTS request_actions (
+      id SERIAL PRIMARY KEY,
+      request_id INT NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
+      step_idx INT,
+      action TEXT NOT NULL,
+      user_id INT REFERENCES users(id),
+      user_name TEXT NOT NULL,
+      comment TEXT,
+      fwd_after INT,
+      target_name TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS request_actions_req ON request_actions (request_id);
+    ALTER TABLE photos ADD COLUMN IF NOT EXISTS request_id INT REFERENCES requests(id) ON DELETE CASCADE;
+  `);
+  await pool.query("DELETE FROM photos WHERE claim_id IS NULL AND request_id IS NULL AND created_at < NOW() - INTERVAL '2 days'");
 
   // ---------- 一次性升级（每个版本只执行一次） ----------
   await pool.query('CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT)');

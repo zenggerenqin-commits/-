@@ -4,7 +4,8 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const cookieParser = require('cookie-parser');
 const { pool, init } = require('./db');
-const { COMPANIES, BANKS, STEPS, ROLES, STATUS, FINAL_STATUS, PAID_STATUSES } = require('./config');
+const { COMPANIES, BANKS, STEPS, ROLES, STATUS, FINAL_STATUS, PAID_STATUSES, PRODUCTS, OTHER_PRODUCT, OUT_PURPOSES, ORIGINS, REQ_TYPES } = require('./config');
+let reqApi = null; // 出库/采购/其他审批模块（下面挂载）
 const UNPAID_PENDING = ['pending_finance', 'pending_exec', 'pending_cashier'];
 
 const SECRET = process.env.JWT_SECRET || 'change-me-' + (process.env.DATABASE_URL || '').length;
@@ -61,7 +62,8 @@ async function auth(req, res, next) {
 const adminOnly = (req, res, next) => (req.user.is_admin ? next() : err(res, 403, 'Эрхгүй', '无权限'));
 
 // ---------- 基础数据 ----------
-app.get('/api/meta', (req, res) => res.json({ companies: COMPANIES, banks: BANKS, steps: STEPS, roles: ROLES, status: STATUS }));
+app.get('/api/meta', (req, res) => res.json({ companies: COMPANIES, banks: BANKS, steps: STEPS, roles: ROLES, status: STATUS,
+  products: PRODUCTS, other_product: OTHER_PRODUCT, purposes: OUT_PURPOSES, origins: ORIGINS, req_types: REQ_TYPES }));
 
 // ---------- 登录 ----------
 const loginFails = new Map();
@@ -201,13 +203,21 @@ async function rememberAccount(client, userId, bank, name, no) {
   );
 }
 
+// 能看这张报销单：本公司审批人/老板/管理员、申请人本人、被转发的人、参与过审批的人
+async function canViewClaim(user, claim) {
+  if (canAccess(user, claim.company) && (claim.applicant_id === user.id || canSeeAll(user, claim.company))) return true;
+  if (claim.fwd_user_id === user.id) return true;
+  const r = await pool.query('SELECT 1 FROM approvals WHERE claim_id=$1 AND user_id=$2 LIMIT 1', [claim.id, user.id]);
+  return r.rows.length > 0;
+}
+
 async function getClaim(id) {
   const c = await pool.query('SELECT * FROM claims WHERE id=$1', [id]);
   if (!c.rows[0]) return null;
   const items = await pool.query("SELECT seq, summary, amount, has_ebarimt, no_receipt_reason, to_char(expense_date,'YYYY-MM-DD') AS expense_date, category FROM claim_items WHERE claim_id=$1 ORDER BY seq", [id]);
   const ph = await pool.query('SELECT id, item_seq FROM photos WHERE claim_id=$1 ORDER BY id', [id]);
   for (const it of items.rows) it.photos = ph.rows.filter((p) => p.item_seq === it.seq).map((p) => p.id);
-  const hist = await pool.query('SELECT step, action, user_name, comment, created_at FROM approvals WHERE claim_id=$1 ORDER BY id', [id]);
+  const hist = await pool.query('SELECT step, action, user_name, comment, created_at, fwd_after, target_name FROM approvals WHERE claim_id=$1 ORDER BY id', [id]);
   // 当前这一轮（最后一次提交之后）的审批记录
   let start = 0;
   hist.rows.forEach((h, i) => { if (h.action === 'submitted' || h.action === 'resubmitted') start = i; });
@@ -216,7 +226,15 @@ async function getClaim(id) {
     const done = round.filter((h) => h.step === s.step && h.action !== 'submitted' && h.action !== 'resubmitted').pop();
     return { ...s, done: done || null };
   });
-  return { ...c.rows[0], items: items.rows, history: hist.rows, chain };
+  // 转发加签记录（本轮）
+  const forwards = [];
+  round.forEach((h, i) => {
+    if (h.action !== 'forwarded') return;
+    const res = round.slice(i + 1).find((x) => x.user_name === h.target_name && (x.action === 'fwd_approved' || (x.action === 'rejected' && x.fwd_after != null)));
+    const pending = !res && c.rows[0].fwd_user_name === h.target_name && !round.slice(i + 1).some((x) => x.action === 'forwarded');
+    forwards.push({ after: h.fwd_after, by: h.user_name, to: h.target_name, at: h.created_at, state: res ? res.action : (pending ? 'pending' : 'skipped'), done_at: res ? res.created_at : null, comment: res ? res.comment : null });
+  });
+  return { ...c.rows[0], items: items.rows, history: hist.rows, chain, forwards };
 }
 
 app.post('/api/claims', auth, wrap(async (req, res) => {
@@ -276,7 +294,7 @@ app.put('/api/claims/:id', auth, wrap(async (req, res) => {
     await client.query('BEGIN');
     await client.query(
       `UPDATE claims SET bank=$1, account_name=$2, account_no=$3, account_warning=$4, note=$5,
-       status='pending_finance', step=1, paid_at=NULL, updated_at=NOW() WHERE id=$6`,
+       status='pending_finance', step=1, paid_at=NULL, fwd_user_id=NULL, fwd_user_name=NULL, fwd_after=NULL, updated_at=NOW() WHERE id=$6`,
       [b.bank, name, no, warnings.join('\n') || null, (b.note || '').trim() || null, claim.id]
     );
     await saveItems(client, claim.id, b.items, req.user.id);
@@ -300,9 +318,8 @@ app.get('/api/claims', auth, wrap(async (req, res) => {
   const params = [company];
   if (scope === 'todo') {
     const sts = STEPS.filter((s) => hasRole(req.user, company, s.role)).map((s) => s.status);
-    if (!sts.length) return res.json([]);
-    params.push(sts);
-    where.push(`status = ANY($${params.length})`);
+    params.push(sts, req.user.id);
+    where.push(`((fwd_user_id IS NULL AND status = ANY($${params.length - 1})) OR fwd_user_id = $${params.length})`);
   } else if (scope === 'all' && canSeeAll(req.user, company)) {
     // 全部
   } else {
@@ -316,7 +333,7 @@ app.get('/api/claims', auth, wrap(async (req, res) => {
     where.push(`(claim_no ILIKE $${params.length} OR applicant_name ILIKE $${params.length} OR EXISTS (SELECT 1 FROM claim_items i WHERE i.claim_id=claims.id AND i.summary ILIKE $${params.length}))`);
   }
   const r = await pool.query(
-    `SELECT id, claim_no, applicant_name, category, total, status, step, created_at, paid_at, account_warning IS NOT NULL AS has_warning,
+    `SELECT id, claim_no, applicant_name, category, total, status, step, fwd_user_name, created_at, paid_at, account_warning IS NOT NULL AS has_warning,
       (SELECT summary FROM claim_items i WHERE i.claim_id=claims.id ORDER BY seq LIMIT 1) AS first_summary,
       (SELECT array_agg(DISTINCT i.category) FROM claim_items i WHERE i.claim_id=claims.id) AS categories,
       (SELECT COUNT(*)::int FROM claim_items i WHERE i.claim_id=claims.id) AS item_count,
@@ -332,7 +349,7 @@ app.get('/api/counts', auth, wrap(async (req, res) => {
   for (const company of Object.keys(COMPANIES)) {
     if (!canAccess(req.user, company)) continue;
     const sts = STEPS.filter((s) => hasRole(req.user, company, s.role)).map((s) => s.status);
-    const todo = sts.length ? (await pool.query('SELECT COUNT(*)::int n FROM claims WHERE company=$1 AND status=ANY($2)', [company, sts])).rows[0].n : 0;
+    const todo = (await pool.query('SELECT COUNT(*)::int n FROM claims WHERE company=$1 AND ((fwd_user_id IS NULL AND status=ANY($2)) OR fwd_user_id=$3)', [company, sts, req.user.id])).rows[0].n;
     const rej = (await pool.query("SELECT COUNT(*)::int n FROM claims WHERE company=$1 AND applicant_id=$2 AND status IN ('rejected','withdrawn')", [company, req.user.id])).rows[0].n;
     out[company] = { todo, rejected: rej };
   }
@@ -342,11 +359,12 @@ app.get('/api/counts', auth, wrap(async (req, res) => {
 app.get('/api/claims/:id', auth, wrap(async (req, res) => {
   const claim = await getClaim(req.params.id);
   if (!claim) return err(res, 404, 'Олдсонгүй', '找不到');
-  if (!canAccess(req.user, claim.company) || (claim.applicant_id !== req.user.id && !canSeeAll(req.user, claim.company)))
-    return err(res, 403, 'Эрхгүй', '无权限');
+  if (!(await canViewClaim(req.user, claim))) return err(res, 403, 'Эрхгүй', '无权限');
   const cur = STEPS.find((s) => s.status === claim.status);
-  claim.can_act = !!cur && hasRole(req.user, claim.company, cur.role);
-  claim.can_reject = claim.can_act && cur.can_reject;
+  claim.can_act = !!cur && (claim.fwd_user_id ? claim.fwd_user_id === req.user.id : hasRole(req.user, claim.company, cur.role));
+  const fromStep = claim.fwd_user_id ? STEPS[claim.fwd_after - 1] : cur;
+  claim.can_reject = claim.can_act && !!fromStep && fromStep.can_reject;
+  claim.can_forward = claim.can_act && (!!claim.fwd_user_id || (cur && cur.step < STEPS.length));
   const mine = claim.applicant_id === req.user.id;
   claim.can_edit = mine && ['rejected', 'withdrawn'].includes(claim.status);
   claim.can_withdraw = mine && UNPAID_PENDING.includes(claim.status);
@@ -354,33 +372,65 @@ app.get('/api/claims/:id', auth, wrap(async (req, res) => {
   res.json(claim);
 }));
 
+// 用户简要信息（转发选人用）
+async function loadBrief(id) {
+  const u = await loadUser(id);
+  return u ? { id: u.id, name: u.name, user: u } : null;
+}
+
+// 审批动作：approve 同意 / reject 退回 / forward 同意并转发给他人加签
+// 被转发的人（fwd_user）批完后，回到原来的流程继续
 async function act(req, res, kind) {
   const claim = await getClaim(req.params.id);
   if (!claim) return err(res, 404, 'Олдсонгүй', '找不到');
   const cur = STEPS.find((s) => s.status === claim.status);
   if (!cur) return err(res, 400, 'Энэ хүсэлт батлах шатанд биш байна', '该申请不在审批中');
-  if (!hasRole(req.user, claim.company, cur.role)) return err(res, 403, 'Та энэ шатыг батлах эрхгүй', '您没有这一步的审批权限');
+  const viaFwd = !!claim.fwd_user_id;
+  if (viaFwd ? claim.fwd_user_id !== req.user.id : !hasRole(req.user, claim.company, cur.role))
+    return err(res, 403, 'Та энэ шатыг батлах эрхгүй', '您没有这一步的审批权限');
   const comment = String(req.body.comment || '').trim() || null;
+  const fromStep = viaFwd ? STEPS[claim.fwd_after - 1] : cur;
   if (kind === 'reject' && !comment) return err(res, 400, 'Буцаах шалтгаанаа бичнэ үү', '退回请填写原因');
-  if (kind === 'reject' && !cur.can_reject) return err(res, 400, 'Төлбөр хийгдсэн тул буцаах боломжгүй', '已经付款，不能退回');
+  if (kind === 'reject' && !fromStep.can_reject) return err(res, 400, 'Төлбөр хийгдсэн тул буцаах боломжгүй', '已经付款，不能退回');
+  let to = null;
+  if (kind === 'forward') {
+    if (!viaFwd && cur.step === STEPS.length) return err(res, 400, 'Сүүлийн шатанд дамжуулах боломжгүй', '最后一步不能转发');
+    to = await loadBrief(Number(req.body.to_user_id));
+    if (!to || to.id === req.user.id || !canAccess(to.user, claim.company)) return err(res, 400, 'Дамжуулах хүнээ зөв сонгоно уу', '请正确选择转发给谁');
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const lock = await client.query('SELECT status FROM claims WHERE id=$1 FOR UPDATE', [claim.id]);
-    if (lock.rows[0].status !== claim.status) { await client.query('ROLLBACK'); return err(res, 409, 'Төлөв өөрчлөгдсөн, дахин ачаална уу', '状态已变化，请刷新'); }
-    let action, status, step;
-    if (kind === 'reject') { action = 'rejected'; status = 'rejected'; step = cur.step; }
-    else {
-      action = cur.action;
-      const nx = STEPS[cur.step]; // 下一步（数组下标 = 当前步骤号）
-      status = nx ? nx.status : FINAL_STATUS; step = nx ? nx.step : cur.step;
+    const lock = await client.query('SELECT status, fwd_user_id FROM claims WHERE id=$1 FOR UPDATE', [claim.id]);
+    if (lock.rows[0].status !== claim.status || (lock.rows[0].fwd_user_id || null) !== (claim.fwd_user_id || null)) {
+      await client.query('ROLLBACK'); return err(res, 409, 'Төлөв өөрчлөгдсөн, дахин ачаална уу', '状态已变化，请刷新');
     }
-    await client.query(
-      `UPDATE claims SET status=$1, step=$2, updated_at=NOW() ${action === 'paid' ? ', paid_at=NOW()' : ''} WHERE id=$3`,
-      [status, step, claim.id]
-    );
-    await client.query('INSERT INTO approvals (claim_id, step, action, user_id, user_name, comment) VALUES ($1,$2,$3,$4,$5,$6)',
-      [claim.id, cur.step, action, req.user.id, req.user.name, comment]);
+    const log = (step, action, extra = {}) => client.query(
+      'INSERT INTO approvals (claim_id, step, action, user_id, user_name, comment, fwd_after, target_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [claim.id, step, action, req.user.id, req.user.name, extra.comment ?? null, extra.after ?? null, extra.target ?? null]);
+    let status = claim.status;
+    if (kind === 'reject') {
+      status = 'rejected';
+      await client.query("UPDATE claims SET status='rejected', fwd_user_id=NULL, fwd_user_name=NULL, fwd_after=NULL, updated_at=NOW() WHERE id=$1", [claim.id]);
+      await log(viaFwd ? null : cur.step, 'rejected', { comment, after: viaFwd ? claim.fwd_after : null });
+    } else if (viaFwd) {
+      await log(null, 'fwd_approved', { comment, after: claim.fwd_after });
+      if (to) {
+        await client.query('UPDATE claims SET fwd_user_id=$1, fwd_user_name=$2, updated_at=NOW() WHERE id=$3', [to.id, to.name, claim.id]);
+        await log(null, 'forwarded', { after: claim.fwd_after, target: to.name });
+      } else {
+        await client.query('UPDATE claims SET fwd_user_id=NULL, fwd_user_name=NULL, fwd_after=NULL, updated_at=NOW() WHERE id=$1', [claim.id]);
+      }
+    } else {
+      const nx = STEPS[cur.step]; // 下一步（数组下标 = 当前步骤号）
+      status = nx ? nx.status : FINAL_STATUS;
+      const step = nx ? nx.step : cur.step;
+      await client.query(
+        `UPDATE claims SET status=$1, step=$2, fwd_user_id=$3, fwd_user_name=$4, fwd_after=$5, updated_at=NOW() ${cur.action === 'paid' ? ', paid_at=NOW()' : ''} WHERE id=$6`,
+        [status, step, to ? to.id : null, to ? to.name : null, to ? cur.step : null, claim.id]);
+      await log(cur.step, cur.action, { comment });
+      if (to) await log(null, 'forwarded', { after: cur.step, target: to.name });
+    }
     await client.query('COMMIT');
     res.json({ ok: true, status });
   } catch (e) {
@@ -392,6 +442,7 @@ async function act(req, res, kind) {
 }
 app.post('/api/claims/:id/approve', auth, wrap((req, res) => act(req, res, 'approve')));
 app.post('/api/claims/:id/reject', auth, wrap((req, res) => act(req, res, 'reject')));
+app.post('/api/claims/:id/forward', auth, wrap((req, res) => act(req, res, 'forward')));
 // 申请人撤回：审批中任何一步都可以撤回，撤回后修改再提交，从财务经理开始重新审批
 app.post('/api/claims/:id/withdraw', auth, wrap(async (req, res) => {
   const comment = String(req.body.comment || '').trim() || null;
@@ -402,7 +453,7 @@ app.post('/api/claims/:id/withdraw', auth, wrap(async (req, res) => {
     const c = r.rows[0];
     if (!c || c.applicant_id !== req.user.id) { await client.query('ROLLBACK'); return err(res, 403, 'Зөвхөн өөрийн хүсэлтийг буцаан татна', '只能撤回自己的申请'); }
     if (!UNPAID_PENDING.includes(c.status)) { await client.query('ROLLBACK'); return err(res, 400, 'Энэ хүсэлтийг буцаан татах боломжгүй (төлөгдсөн эсвэл дууссан)', '该申请已付款或已结束，不能撤回'); }
-    await client.query("UPDATE claims SET status='withdrawn', updated_at=NOW() WHERE id=$1", [req.params.id]);
+    await client.query("UPDATE claims SET status='withdrawn', fwd_user_id=NULL, fwd_user_name=NULL, fwd_after=NULL, updated_at=NOW() WHERE id=$1", [req.params.id]);
     await client.query("INSERT INTO approvals (claim_id, step, action, user_id, user_name, comment) VALUES ($1,NULL,'withdrawn',$2,$3,$4)", [req.params.id, req.user.id, req.user.name, comment]);
     await client.query('COMMIT');
     res.json({ ok: true });
@@ -449,10 +500,12 @@ app.post('/api/photos', auth, express.raw({ type: PHOTO_TYPES, limit: '6mb' }), 
 }));
 app.get('/api/photos/:id', auth, wrap(async (req, res) => {
   const r = await pool.query(
-    'SELECT p.user_id, p.mime, p.data, c.company, c.applicant_id FROM photos p LEFT JOIN claims c ON c.id=p.claim_id WHERE p.id=$1', [req.params.id]);
+    'SELECT p.user_id, p.claim_id, p.request_id, p.mime, p.data, c.company, c.applicant_id FROM photos p LEFT JOIN claims c ON c.id=p.claim_id WHERE p.id=$1', [req.params.id]);
   const p = r.rows[0];
   if (!p) return err(res, 404, 'Олдсонгүй', '找不到');
-  const ok = p.user_id === req.user.id || (p.company && canAccess(req.user, p.company) && canSeeAll(req.user, p.company));
+  let ok = p.user_id === req.user.id || (p.company && canAccess(req.user, p.company) && canSeeAll(req.user, p.company));
+  if (!ok && p.claim_id) { const c = (await pool.query('SELECT id, company, applicant_id, fwd_user_id FROM claims WHERE id=$1', [p.claim_id])).rows[0]; ok = c && (await canViewClaim(req.user, c)); }
+  if (!ok && p.request_id) ok = await reqApi.canViewRequestId(req.user, p.request_id);
   if (!ok) return err(res, 403, 'Эрхгүй', '无权限');
   res.setHeader('Content-Type', p.mime);
   res.setHeader('Cache-Control', 'private, max-age=86400');
@@ -552,6 +605,9 @@ app.post('/api/users/:id/reject', auth, adminOnly, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- 出库 / 采购 / 其他审批 ----------
+reqApi = require('./requests')(app, { pool, auth, wrap, err, canAccess, hasRole, loadUser });
+
 // ---------- 前端页面 ----------
 // 前端文件可以放在 public 文件夹里，也可以直接放在根目录（GitHub 网页上传时常见）
 const fs = require('fs');
@@ -559,6 +615,14 @@ const PUB = fs.existsSync(path.join(__dirname, 'public', 'index.html')) ? path.j
 const FRONT = ['app.js', 'style.css', 'sw.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 app.get(FRONT.map((f) => '/' + f), (req, res) => res.sendFile(path.join(PUB, req.path.slice(1))));
 app.get(['/', '/aj', '/be', '/gw', '/AJ', '/BE', '/GW', '/index.html'], (req, res) => res.sendFile(path.join(PUB, 'index.html')));
+
+// 请求格式错误等：只返回简短错误，不暴露程序细节
+app.use((e, req, res, next) => {
+  if (res.headersSent) return next(e);
+  const code = e.status || e.statusCode || 500;
+  if (code >= 500) console.error(e);
+  res.status(code).json({ error: code === 413 ? 'Файл хэт том / 文件太大' : 'Хүсэлт буруу / 请求格式错误' });
+});
 
 const PORT = process.env.PORT || 3000;
 init().then(() => app.listen(PORT, () => console.log('报销审批系统已启动 / Систем ажиллаж байна :' + PORT)))
