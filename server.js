@@ -637,5 +637,5 @@ app.use((e, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 3000;
-init().then(() => app.listen(PORT, () => console.log('报销审批系统已启动 / Систем ажиллаж байна :' + PORT)))
+init().then(() => app.listen(PORT, () => console.log('Даалгавар Батлах систем 已启动 / ажиллаж байна :' + PORT)))
   .catch((e) => { console.error('数据库初始化失败', e); process.exit(1); });

@@ -1,4 +1,4 @@
-/* 报销审批系统 前端 / Зардал нөхөн олговор батлах систем */
+/* Даалгавар Батлах систем 前端 */
 (() => {
 'use strict';
 
@@ -129,7 +129,7 @@ function viewLogin() {
   setTheme();
   const recent = ls.get('recentUsers', []);
   $app.innerHTML = `<div class="login">
-    <div class="logo"><img src="/icon-192.png" alt=""><h1>${T('Зардал нөхөн олговор батлах', '报销审批系统')}</h1></div>
+    <div class="logo"><img src="/icon-192.png" alt=""><h1>${T('Даалгавар Батлах систем', '审批系统')}</h1></div>
     ${langSwitch()}
     <div class="card">
       ${recent.length ? `<label class="f">${T('Өмнө нэвтэрсэн', '最近登录的账号')}</label><div class="chips">${recent.map((n) => `<button class="chip" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
