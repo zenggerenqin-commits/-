@@ -211,6 +211,23 @@ async function init() {
     await mark('all_members');
   }
 
+  // v5：客户（Харилцагч）—— 第一次启动时按资金日报表里的销售客户导入
+  await pool.query(`CREATE TABLE IF NOT EXISTS customers (
+    id SERIAL PRIMARY KEY,
+    company TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS customers_uniq ON customers (company, LOWER(name))');
+  if (!(await done('customers_v1'))) {
+    const seed = require('./customers_seed.json');
+    for (const [company, names] of Object.entries(seed))
+      for (const n of names) await pool.query("INSERT INTO customers (company, name, created_by) VALUES ($1,$2,'import') ON CONFLICT DO NOTHING", [company, n]);
+    await mark('customers_v1');
+    console.log('已导入客户名单');
+  }
+
   // v2：新增 Гэр Варм 公司，给已有账号补加角色
   if (!(await done('gw_roles'))) {
     for (const [name, role] of GW_ROLE_GRANTS) {

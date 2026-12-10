@@ -425,9 +425,10 @@ async function viewForm(editId) {
         <div><label class="f">${T('Зардал гарсан огноо', '费用产生日期')}</label><input type="date" data-k="expense_date" max="${today()}" value="${esc(it.expense_date)}"></div>
         <div><label class="f">${T(`Дүн (${curSym(d.currency)})`, `金额 (${curSym(d.currency)})`)}</label><input type="number" data-k="amount" inputmode="decimal" min="0" step="0.01" value="${esc(it.amount)}"></div>
       </div>
-      <label class="f">${T('Баримтын төрөл', '凭证类型')} <span class="zh">${T('нэг буюу хэдийг сонгоно', '可多选，至少选一个')}</span></label>
+      <label class="f">${T('Баримт', '凭证')} <span class="zh">${T('нэг буюу хэдийг сонгоно', '可多选，至少选一个')}</span></label>
       <div class="docs">${S.meta.doc_types.map((x) => `<label class="ck doc ${it.doc_types.includes(x.code) ? 'on' : ''}"><input type="checkbox" data-doc="${x.code}" ${it.doc_types.includes(x.code) ? 'checked' : ''}>${esc(x.mn)}<span class="zh">${esc(x.zh)}</span></label>`).join('')}</div>
-      ${it.doc_types.includes('OTHER') ? `<label class="f">${T('Бусад баримтын тайлбар', '其他凭证说明')}</label><input type="text" data-k="no_receipt_reason" value="${esc(it.no_receipt_reason)}" placeholder="${L('Жишээ: гарын үсэгтэй баримт, баримтгүй (хувь хүн)', '例：手写收据、无票（个人）')}">` : ''}
+      ${it.doc_types.includes('NONE') ? `<label class="f">${T('Баримтгүй шалтгаан', '没有凭证的原因')}</label><input type="text" data-k="no_receipt_reason" value="${esc(it.no_receipt_reason)}" placeholder="${L('Жишээ: хувь хүнээс худалдан авсан', '例：从个人处购买')}">`
+        : it.doc_types.includes('OTHER') ? `<label class="f">${T('Бусад баримтын тайлбар', '其他凭证说明')}</label><input type="text" data-k="no_receipt_reason" value="${esc(it.no_receipt_reason)}" placeholder="${L('Жишээ: гар бичмэл баримт', '例：手写收据')}">` : ''}
       <label class="f">📷 ${T('Зураг (баримт, бараа г.м.)', '照片（发票、实物等）')} <span class="zh">${T('заавал биш', '选填')}</span></label>
       <div class="thumbs">${it.photos.map((id, k) => `<div class="th"><img src="/api/photos/${id}" data-pv="${k}" alt=""><button type="button" data-rmp="${k}">✕</button></div>`).join('')}
         ${it._up ? `<div class="th add">⏳ ${it._up}</div>` : ''}
@@ -452,9 +453,11 @@ async function viewForm(editId) {
       };
       el.querySelectorAll('[data-doc]').forEach((cb) => cb.onchange = () => {
         const it = d.items[i], k = cb.dataset.doc;
-        it.doc_types = cb.checked ? [...new Set([...it.doc_types, k])] : it.doc_types.filter((x) => x !== k);
+        // 「Үгүй（没有发票）」和其他选项互斥
+        if (cb.checked) it.doc_types = k === 'NONE' ? ['NONE'] : [...new Set([...it.doc_types.filter((x) => x !== 'NONE'), k])];
+        else it.doc_types = it.doc_types.filter((x) => x !== k);
         renderItems();
-        if (k === 'OTHER' && cb.checked) { const r = document.querySelector(`.item[data-i="${i}"] [data-k=no_receipt_reason]`); if (r) r.focus(); }
+        if ((k === 'NONE' || k === 'OTHER') && cb.checked) { const r = document.querySelector(`.item[data-i="${i}"] [data-k=no_receipt_reason]`); if (r) r.focus(); }
       });
       const del = el.querySelector('[data-del]');
       if (del) del.onclick = () => { d.items.splice(i, 1); renderItems(); };
@@ -715,7 +718,7 @@ async function viewPrint(id) {
     </table>
     <div class="sec">Зардлын задаргаа<span class="zh">费用明细</span></div>
     <table>
-      <tr><th style="width:5%">№</th><th style="width:11%">Зардлын огноо<br><span class="zh">费用日期</span></th>${hasCats ? `<th style="width:17%">Ангилал<br><span class="zh">费用归属</span></th>` : ''}<th>Хураангуй<span class="zh">摘要</span></th><th style="width:24%">Баримтын төрөл<br><span class="zh">凭证类型</span></th><th style="width:15%">Дүн<span class="zh">金额</span> (${curSym(c.currency)})</th></tr>
+      <tr><th style="width:5%">№</th><th style="width:11%">Зардлын огноо<br><span class="zh">费用日期</span></th>${hasCats ? `<th style="width:17%">Ангилал<br><span class="zh">费用归属</span></th>` : ''}<th>Хураангуй<span class="zh">摘要</span></th><th style="width:24%">Баримт<br><span class="zh">凭证</span></th><th style="width:15%">Дүн<span class="zh">金额</span> (${curSym(c.currency)})</th></tr>
       ${c.items.map((i) => `<tr><td class="c">${i.seq}</td><td class="c" style="white-space:nowrap">${esc(i.expense_date || '—')}</td>${hasCats ? `<td>${esc(catOf(i.category || c.category).mn)}${Z(esc(catOf(i.category || c.category).zh))}</td>` : ''}<td>${esc(i.summary)}</td><td>${(i.doc_types && i.doc_types.length ? i.doc_types.map((k) => { const x = S.meta.doc_types.find((y) => y.code === k); return x ? x.mn + Z(x.zh) : k; }).join(', ') : (i.has_ebarimt ? 'И-баримт' + Z('有') : 'Баримтгүй' + Z('无')))}${i.no_receipt_reason ? `<br><small>${esc(i.no_receipt_reason)}</small>` : ''}</td><td class="r">${Number(i.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}</td></tr>`).join('')}
       <tr class="tot"><td colspan="${hasCats ? 5 : 4}" class="r">Нийт дүн<span class="zh">合计</span></td><td class="r">${money(c.total, c.currency)}</td></tr>
     </table>
@@ -897,6 +900,7 @@ async function viewReqForm(type, editId) {
   setTheme();
   const t = RT(type);
   const prods = [...(S.meta.products[S.company] || []), S.meta.other_product];
+  const customers = type === 'OUT' ? await api('GET', '/api/customers?company=' + S.company) : [];
   let d, photos = [], last = null, uploading = 0, upCount = 0;
   const blankItem = () => (type === 'OUT' ? { product: '', name: '', spec: '', qty: '', unit: '', price: '' } : { name: '', spec: '', qty: '', unit: '', price: '' });
   if (editId) {
@@ -905,7 +909,7 @@ async function viewReqForm(type, editId) {
     d = JSON.parse(JSON.stringify(last.data)); d.currency = d.currency || 'MNT'; photos = last.photos.slice();
     (d.items || []).forEach((it) => { ['qty', 'price'].forEach((k) => { if (it[k] == null) it[k] = ''; }); if (type === 'OUT') { const p = prods.find((x) => x.code === it.product); if (p && !p.free) it.name = ''; } });
   } else {
-    d = type === 'OTH' ? { currency: 'MNT', title: '', content: '', amount: '' } : type === 'OUT' ? { currency: 'MNT', items: [blankItem()], receiver: '', purpose: '', note: '' } : { currency: 'MNT', items: [blankItem()], origin: '', country: '', supplier: '', reason: '', need_date: '', note: '' };
+    d = type === 'OTH' ? { currency: 'MNT', title: '', content: '', amount: '' } : type === 'OUT' ? { currency: 'MNT', items: [blankItem()], receiver: '', purpose: 'SALE', note: '' } : { currency: 'MNT', items: [blankItem()], origin: '', country: '', supplier: '', reason: '', need_date: '', note: '' };
   }
   const rj = last ? last.history.filter((h) => h.action === 'rejected' || h.action === 'withdrawn').pop() : null;
   $app.innerHTML = `${topBar(`#/c/${S.company}/r/${type}`)}<div class="wrap">
@@ -922,6 +926,19 @@ async function viewReqForm(type, editId) {
     const p = type === 'OUT' ? prods.find((x) => x.code === it.product) : null;
     const unitTxt = p && p.unit ? L(p.unit.mn, p.unit.zh, ' / ') : null;
     const amt = (Number(it.qty) || 0) * (Number(it.price) || 0);
+    if (type === 'OUT') return `<div class="item" data-i="${i}"><span class="no">#${i + 1}</span>${d.items.length > 1 ? `<button type="button" class="del" data-del="${i}">✕ ${T('Устгах', '删除')}</button>` : ''}
+      <label class="f">${T('Барааны нэр', '产品名称')}</label><select data-k="product"><option value="">— ${L('Сонгох', '请选择')} —</option>${prods.map((x) => `<option value="${x.code}" ${it.product === x.code ? 'selected' : ''}>${esc(L(x.mn, x.zh))}</option>`).join('')}</select>
+      ${p && p.free ? `<label class="f">${T('Барааны нэр (бичих)', '物品名称（手填）')}</label><input type="text" data-k="name" value="${esc(it.name)}">` : ''}
+      ${p && p.spec ? `<label class="f">${p.code === 'CARTON' ? T('Хэмжээ, нэр', '纸箱尺寸和名称') : T('Үзүүлэлт', '规格')}${p.code === 'CARTON' ? '' : ` <span class="zh">${T('заавал биш', '选填')}</span>`}</label><input type="text" data-k="spec" value="${esc(it.spec)}" placeholder="${p.code === 'CARTON' ? L('Жишээ: 40×30×25 см, 5 давхар', '例：40×30×25 cm 五层') : ''}">` : ''}
+      <div class="row">
+        <div><label class="f">${T('Тоо хэмжээ', '数量')}${unitTxt ? ` <span class="zh">(${esc(unitTxt)})</span>` : ''}</label><input type="number" data-k="qty" inputmode="decimal" min="0" step="any" value="${esc(it.qty)}"></div>
+        ${p && p.free ? `<div><label class="f">${T('Нэгж', '单位')}</label><input type="text" data-k="unit" value="${esc(it.unit)}" placeholder="${L('кг, ширхэг…', 'kg、个…')}"></div>` : ''}
+      </div>
+      <div class="row">
+        <div><label class="f">${T('Нэгжийн үнэ (₮)', '单价 (₮)')}</label><input type="number" data-k="price" inputmode="decimal" min="0" step="any" value="${esc(it.price)}"></div>
+        <div><label class="f">${T('Нийт үнэ', '总价')}</label><input type="text" class="amtv" value="${amt ? money(amt, 'MNT') : ''}" disabled></div>
+      </div>
+    </div>`;
     return `<div class="item" data-i="${i}"><span class="no">#${i + 1}</span>${d.items.length > 1 ? `<button type="button" class="del" data-del="${i}">✕ ${T('Устгах', '删除')}</button>` : ''}
       ${type === 'OUT' ? `<label class="f">${T('Бараа', '产品')}</label><select data-k="product"><option value="">— ${L('Сонгох', '请选择')} —</option>${prods.map((x) => `<option value="${x.code}" ${it.product === x.code ? 'selected' : ''}>${esc(L(x.mn, x.zh))}</option>`).join('')}</select>` : ''}
       ${type !== 'OUT' || (p && p.free) ? `<label class="f">${T('Барааны нэр', '物品名称')}</label><input type="text" data-k="name" value="${esc(it.name)}">` : ''}
@@ -947,10 +964,16 @@ async function viewReqForm(type, editId) {
         <label class="f">${T(`Дүн (${curSym(d.currency)})`, `金额 (${curSym(d.currency)})`)} <span class="zh">${T('заавал биш', '选填')}</span></label><input type="number" data-f="amount" inputmode="decimal" value="${esc(d.amount ?? '')}">
       </div>`;
     } else if (type === 'OUT') {
-      box.innerHTML = `<div class="card"><h3>1. ${T('Гаргах бараа', '出库物品')}</h3>${curSeg(d.currency)}${itemsHtml()}</div>
-        <div class="card"><h3>2. ${T('Хүлээн авагч, зориулалт', '领用人 / 客户、用途')}</h3>
-          <label class="f" style="margin-top:0">${T('Хүлээн авагч / үйлчлүүлэгч', '领用人 / 客户')}</label><input type="text" data-f="receiver" value="${esc(d.receiver)}">
-          <label class="f">${T('Зориулалт', '出库用途')}</label>
+      const known = customers.some((c) => c.name.toLowerCase() === String(d.receiver || '').trim().replace(/\s+/g, ' ').toLowerCase());
+      box.innerHTML = `<div class="card"><h3>1. ${T('Харилцагч', '客户')}</h3>
+          <input type="text" id="cust" list="custlist" autocomplete="off" value="${esc(d.receiver)}" placeholder="${L('Нэрээр хайх…', '输入名称搜索…')}">
+          <datalist id="custlist">${customers.map((c) => `<option value="${esc(c.name)}">`).join('')}</datalist>
+          <div id="custmsg" style="margin-top:6px">${d.receiver ? (known ? `<span style="color:var(--ok)">✓ ${T('Жагсаалтад байна', '已在客户名单中')}</span>` : `<span style="color:var(--warn)">${T('Жагсаалтад алга', '名单里没有这个客户')}</span>`) : ''}</div>
+          <button type="button" class="btn light" id="newcust" style="margin-top:8px">＋ ${T('Шинэ харилцагч нэмэх', '新增客户')}</button>
+        </div>
+        <div class="card"><h3>2. ${T('Бараа', '产品')}</h3>${itemsHtml()}</div>
+        <div class="card"><h3>3. ${T('Зориулалт', '出库用途')}</h3>
+          <label class="f" style="margin-top:0">${T('Зориулалт', '出库用途')}</label>
           <div class="seg small">${S.meta.purposes.map((x) => `<button type="button" data-pur="${x.code}" class="${d.purpose === x.code ? 'on' : ''}">${esc(x.mn)}<span class="zh">${esc(x.zh)}</span></button>`).join('')}</div>
           <label class="f">${T('Тайлбар', '备注')} <span class="zh">${T('заавал биш', '选填')}</span></label><textarea data-f="note">${esc(d.note)}</textarea>
         </div>`;
@@ -970,6 +993,32 @@ async function viewReqForm(type, editId) {
         </div>`;
     }
     box.querySelectorAll('[data-f]').forEach((el) => el.oninput = () => { d[el.dataset.f] = el.value; });
+    const cu = document.getElementById('cust');
+    if (cu) {
+      const chk = () => {
+        d.receiver = cu.value;
+        const v = cu.value.trim().replace(/\s+/g, ' ').toLowerCase();
+        const ok = customers.some((c) => c.name.toLowerCase() === v);
+        document.getElementById('custmsg').innerHTML = !v ? '' : ok ? `<span style="color:var(--ok)">✓ ${T('Жагсаалтад байна', '已在客户名单中')}</span>` : `<span style="color:var(--warn)">${T('Жагсаалтад алга — доорх товчоор шинээр нэмнэ үү', '名单里没有这个客户，请点下面「新增客户」')}</span>`;
+      };
+      cu.oninput = chk; cu.onchange = chk;
+      document.getElementById('newcust').onclick = () => {
+        modal(`<h3>＋ ${T('Шинэ харилцагч', '新增客户')}</h3>
+          <label class="f">${T('Харилцагчийн нэр', '客户名称')}</label><input type="text" id="ncn" value="${esc(cu.value)}" placeholder="${L('Жишээ: Баян өндөг ХХК', '例：Баян өндөг ХХК')}">
+          <div id="ncerr"></div>
+          <div class="actions" style="margin-top:12px"><button class="btn ghost" id="ncx">${T('Болих', '取消')}</button><button class="btn" id="ncy">${T('Нэмэх', '添加')}</button></div>`);
+        document.getElementById('ncx').onclick = closeModal;
+        document.getElementById('ncy').onclick = async () => {
+          try {
+            const c = await api('POST', '/api/customers', { company: S.company, name: document.getElementById('ncn').value });
+            if (!customers.some((x) => x.id === c.id)) customers.push(c);
+            customers.sort((a, b) => a.name.localeCompare(b.name));
+            d.receiver = c.name; closeModal(); render();
+            toast('✓ ' + (c.existed ? L('Жагсаалтад өмнө нь байсан', '这个客户已经在名单里了') : L('Нэмлээ', '已添加')));
+          } catch (er) { document.getElementById('ncerr').innerHTML = `<div class="alert bad">${esc(er.message)}</div>`; }
+        };
+      };
+    }
     box.querySelectorAll('[data-cur]').forEach((b) => b.onclick = () => { d.currency = b.dataset.cur; render(); });
     box.querySelectorAll('[data-pur]').forEach((b) => b.onclick = () => { d.purpose = b.dataset.pur; render(); });
     box.querySelectorAll('[data-org]').forEach((b) => b.onclick = () => { d.origin = b.dataset.org; render(); });
@@ -1033,8 +1082,8 @@ function reqBody(r) {
   const items = `<table class="items"><tr><th>№</th><th>${T('Бараа', '物品')}</th><th class="r">${T('Тоо', '数量')}</th><th class="r">${T('Дүн', '金额')}</th></tr>
     ${d.items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(tr(it.name))}${it.spec ? `<div style="font-size:12.5px;color:var(--muted)">${esc(it.spec)}</div>` : ''}</td><td class="r">${Number(it.qty).toLocaleString('en-US')}<div style="font-size:12px;color:var(--muted)">${esc(tr(it.unit))}</div></td><td class="r">${it.amount != null ? money_(it.amount) : '—'}${it.price != null ? `<div style="font-size:12px;color:var(--muted)">@ ${money_(it.price)}</div>` : ''}</td></tr>`).join('')}
     ${Number(r.total) ? `<tr><td></td><td><b>${T('Нийт', '合计')}</b></td><td></td><td class="r"><b>${money_(r.total)}</b></td></tr>` : ''}</table>`;
-  if (t === 'OUT') return `<div class="card"><h3>${T('Гаргах бараа', '出库物品')}</h3>${items}</div>
-    <div class="card"><dl class="kv"><dt>${T('Хүлээн авагч', '领用人/客户')}</dt><dd>${esc(d.receiver)}</dd><dt>${T('Зориулалт', '用途')}</dt><dd>${purpose(d.purpose)}</dd>${d.note ? `<dt>${T('Тайлбар', '备注')}</dt><dd>${esc(d.note)}</dd>` : ''}</dl></div>`;
+  if (t === 'OUT') return `<div class="card"><dl class="kv"><dt>${T('Харилцагч', '客户')}</dt><dd><b>${esc(d.receiver)}</b></dd><dt>${T('Зориулалт', '用途')}</dt><dd>${purpose(d.purpose)}</dd>${d.note ? `<dt>${T('Тайлбар', '备注')}</dt><dd>${esc(d.note)}</dd>` : ''}</dl></div>
+    <div class="card"><h3>${T('Бараа', '产品')}</h3>${items}</div>`;
   const o = S.meta.origins.find((x) => x.code === d.origin) || {};
   return `<div class="card"><dl class="kv"><dt>${T('Хаанаас', '采购来源')}</dt><dd>${o.foreign ? '🌏' : '🇲🇳'} ${T(o.mn || '', o.zh || '')}${d.origin === 'OTHER' ? ' — ' + esc(d.country) : ''}</dd>
       ${d.supplier ? `<dt>${T('Нийлүүлэгч', '供应商')}</dt><dd>${esc(d.supplier)}</dd>` : ''}${d.need_date ? `<dt>${T('Хэрэгтэй огноо', '需要日期')}</dt><dd>${esc(d.need_date)}</dd>` : ''}
@@ -1141,7 +1190,7 @@ async function viewReqPrint(id) {
     <div class="hdr"><span>Дугаар<span class="zh">单号</span>: <b>${esc(r.req_no)}</b></span><span>Огноо<span class="zh">申请日期</span>: <b>${fmtD(r.created_at)}</b></span><span>Төлөв<span class="zh">状态</span>: <b>${st}</b></span></div>
     <table>
       <tr><td class="lbl">Хүсэлт гаргагч<span class="zh">申请人</span></td><td><b>${esc(r.applicant_name)}</b></td>
-      ${r.type === 'OUT' ? `<td class="lbl">Хүлээн авагч<span class="zh">领用人/客户</span></td><td><b>${esc(d.receiver)}</b></td></tr>
+      ${r.type === 'OUT' ? `<td class="lbl">Харилцагч<span class="zh">客户</span></td><td><b>${esc(d.receiver)}</b></td></tr>
         <tr><td class="lbl">Зориулалт<span class="zh">用途</span></td><td colspan="3">${purpose ? purpose.mn + Z(purpose.zh) : ''}${d.note ? ' — ' + esc(d.note) : ''}</td></tr>` : ''}
       ${r.type === 'PUR' ? `<td class="lbl">Хаанаас<span class="zh">采购来源</span></td><td><b>${o ? o.mn + Z(o.zh) : ''}${d.origin === 'OTHER' ? ' — ' + esc(d.country) : ''}</b></td></tr>
         ${d.supplier ? `<tr><td class="lbl">Нийлүүлэгч<span class="zh">供应商</span></td><td colspan="3">${esc(d.supplier)}</td></tr>` : ''}

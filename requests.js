@@ -38,7 +38,7 @@ module.exports = function mountRequests(app, ctx) {
   function clean(company, type, d) {
     const cr = cleanInner(company, type, d);
     if (cr.e) return cr;
-    const cur = d.currency || 'MNT';
+    const cur = type === 'OUT' ? 'MNT' : (d.currency || 'MNT'); // 销售出库一律用蒙图
     if (!CURRENCIES.some((x) => x.code === cur)) return { e: 'Валют буруу / 币种不正确' };
     cr.data.currency = cur;
     return cr;
@@ -77,7 +77,7 @@ module.exports = function mountRequests(app, ctx) {
     }
     if (type === 'OUT') {
       const out = { items: outItems, receiver: t(d.receiver, 200), purpose: t(d.purpose, 20), note: t(d.note, 1000) };
-      if (!out.receiver) return { e: 'Хүлээн авагч / үйлчлүүлэгчийг бичнэ үү / 请填写领用人或客户' };
+      if (!out.receiver) return { e: 'Харилцагчаа сонгоно уу / 请选择客户' };
       if (!OUT_PURPOSES.some((x) => x.code === out.purpose)) return { e: 'Зориулалт сонгоно уу / 请选择出库用途' };
       return { data: out, total };
     }
@@ -87,6 +87,36 @@ module.exports = function mountRequests(app, ctx) {
     if (out.origin === 'OTHER' && !out.country) return { e: 'Улсын нэрийг бичнэ үү / 请填写国家名称' };
     if (!out.reason) return { e: 'Худалдан авах шалтгаан бичнэ үү / 请填写采购原因' };
     return { data: out, total };
+  }
+
+  // ---------- 客户（Харилцагч） ----------
+  const normName = (s) => String(s || '').trim().replace(/\s+/g, ' ');
+  async function findCustomer(company, name) {
+    const r = await pool.query('SELECT id, name FROM customers WHERE company=$1 AND LOWER(name)=LOWER($2)', [company, normName(name)]);
+    return r.rows[0] || null;
+  }
+  app.get('/api/customers', auth, wrap(async (req, res) => {
+    if (!canAccess(req.user, req.query.company)) return err(res, 403, 'Эрхгүй', '无权限');
+    const r = await pool.query('SELECT id, name FROM customers WHERE company=$1 ORDER BY LOWER(name)', [req.query.company]);
+    res.json(r.rows);
+  }));
+  app.post('/api/customers', auth, wrap(async (req, res) => {
+    const { company } = req.body;
+    const name = normName(req.body.name).slice(0, 200);
+    if (!canAccess(req.user, company)) return err(res, 403, 'Эрхгүй', '无权限');
+    if (name.length < 2) return err(res, 400, 'Харилцагчийн нэрийг бичнэ үү', '请填写客户名称');
+    const ex = await findCustomer(company, name);
+    if (ex) return res.json({ ...ex, existed: true });
+    const r = await pool.query('INSERT INTO customers (company, name, created_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id, name', [company, name, req.user.name]);
+    res.json(r.rows[0] || (await findCustomer(company, name)));
+  }));
+  // 出库单的客户必须在客户名单里
+  async function checkCustomer(company, type, data) {
+    if (type !== 'OUT') return null;
+    const c = await findCustomer(company, data.receiver);
+    if (!c) return 'Харилцагчийг жагсаалтаас сонгох эсвэл «Шинэ харилцагч» нэмнэ үү / 请从客户名单中选择，或先「新增客户」';
+    data.receiver = c.name; data.customer_id = c.id;
+    return null;
   }
 
   async function linkPhotos(client, reqId, ids, userId) {
@@ -169,6 +199,8 @@ module.exports = function mountRequests(app, ctx) {
     if (!canCreate(req.user, company, type)) return err(res, 403, type === 'OUT' ? 'Зөвхөн нярав хүсэлт гаргана' : 'Эрхгүй', type === 'OUT' ? '只有库管可以提出出库申请' : '无权限');
     const c = clean(company, type, req.body.data || {});
     if (c.e) return res.status(400).json({ error: c.e });
+    const ce = await checkCustomer(company, type, c.data);
+    if (ce) return res.status(400).json({ error: ce });
     const flow = buildFlow(type, c.data);
     const client = await pool.connect();
     try {
@@ -196,6 +228,8 @@ module.exports = function mountRequests(app, ctx) {
     if (!['rejected', 'withdrawn'].includes(r.status)) return err(res, 400, 'Зөвхөн буцаагдсан эсвэл буцаан татсан хүсэлтийг засна', '只有被退回或已撤回的申请才能修改');
     const c = clean(r.company, r.type, req.body.data || {});
     if (c.e) return res.status(400).json({ error: c.e });
+    const ce = await checkCustomer(r.company, r.type, c.data);
+    if (ce) return res.status(400).json({ error: ce });
     const flow = buildFlow(r.type, c.data);
     const client = await pool.connect();
     try {
