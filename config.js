@@ -9,7 +9,7 @@ const COMPANIES = {
     color: '#1f5fa8',
     categories: [
       { code: 'CARTON', mn: 'Хайрцагны үйлдвэр', zh: '纸箱厂' },
-      { code: 'EGGTRAY', mn: 'Өндөгний сеткийн үйлдвэр', zh: '蛋托厂' },
+      { code: 'EGGTRAY', mn: 'Өндөгөний сеткийн үйлдвэр', zh: '蛋托厂' },
       { code: 'MAGNETITE', mn: 'Чойр магнетитийн үйлдвэр', zh: '乔伊尔重介质粉厂' },
     ],
   },
@@ -110,8 +110,8 @@ const KG = U('кг', 'kg'), PCS = U('ширхэг', '个'), SET = U('ширхэ�
 // 出库产品清单（OTHER = 其他，手填名称）
 const PRODUCTS = {
   AJ: [
-    { code: 'TRAY31', mn: 'Өндөгний тавиур 31×31', zh: '蛋托大 31×31', unit: PCS },
-    { code: 'TRAY29', mn: 'Өндөгний тавиур 29×29', zh: '蛋托小 29×29', unit: PCS },
+    { code: 'TRAY31', mn: 'Өндөгөний сетке 31×31', zh: '蛋托大 31×31', unit: PCS },
+    { code: 'TRAY29', mn: 'Өндөгөний сетке 29×29', zh: '蛋托小 29×29', unit: PCS },
     { code: 'CARTON', mn: 'Цаасан хайрцаг', zh: '纸箱', unit: PCS, spec: true },
   ],
   BE: [
@@ -174,13 +174,15 @@ function buildFlow(type, data) {
   return [STEP_EXEC];
 }
 
-// 费用凭证类型（可多选，至少选一个；选「其他」要写说明）
+// 费用凭证（Баримт）：可多选，至少选一个；选「Бусад」要写说明；
+// 「Үгүй（没有）」不能和其他一起选，选了要写原因
 const DOC_TYPES = [
   { code: 'VAT', mn: 'НӨАТ-ийн падан', zh: '增值税发票' },
   { code: 'EBARIMT', mn: 'Хувь хүний и-баримт', zh: '个人电子发票' },
   { code: 'EXPENSE_SLIP', mn: 'Зарлагын падан', zh: '支出单' },
   { code: 'INVOICE', mn: 'Нэхэмжлэхийн хуудас', zh: '催款单' },
   { code: 'OTHER', mn: 'Бусад', zh: '其他' },
+  { code: 'NONE', mn: 'Үгүй', zh: '没有凭证' },
 ];
 
 const CURRENCIES = [

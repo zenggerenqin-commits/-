@@ -966,8 +966,8 @@ async function viewReqForm(type, editId) {
     } else if (type === 'OUT') {
       const known = customers.some((c) => c.name.toLowerCase() === String(d.receiver || '').trim().replace(/\s+/g, ' ').toLowerCase());
       box.innerHTML = `<div class="card"><h3>1. ${T('Харилцагч', '客户')}</h3>
-          <input type="text" id="cust" list="custlist" autocomplete="off" value="${esc(d.receiver)}" placeholder="${L('Нэрээр хайх…', '输入名称搜索…')}">
-          <datalist id="custlist">${customers.map((c) => `<option value="${esc(c.name)}">`).join('')}</datalist>
+          <div class="combo"><input type="text" id="cust" autocomplete="off" value="${esc(d.receiver)}" placeholder="${L('Сонгох эсвэл нэрээр хайх…', '点击选择，或输入名称搜索…')}"><span class="combo-arrow">▾</span>
+          <div class="combo-list hidden" id="custlist"></div></div>
           <div id="custmsg" style="margin-top:6px">${d.receiver ? (known ? `<span style="color:var(--ok)">✓ ${T('Жагсаалтад байна', '已在客户名单中')}</span>` : `<span style="color:var(--warn)">${T('Жагсаалтад алга', '名单里没有这个客户')}</span>`) : ''}</div>
           <button type="button" class="btn light" id="newcust" style="margin-top:8px">＋ ${T('Шинэ харилцагч нэмэх', '新增客户')}</button>
         </div>
@@ -1001,7 +1001,30 @@ async function viewReqForm(type, editId) {
         const ok = customers.some((c) => c.name.toLowerCase() === v);
         document.getElementById('custmsg').innerHTML = !v ? '' : ok ? `<span style="color:var(--ok)">✓ ${T('Жагсаалтад байна', '已在客户名单中')}</span>` : `<span style="color:var(--warn)">${T('Жагсаалтад алга — доорх товчоор шинээр нэмнэ үү', '名单里没有这个客户，请点下面「新增客户」')}</span>`;
       };
-      cu.oninput = chk; cu.onchange = chk;
+      // 自制下拉选择：点输入框就列出客户，输入文字会筛选
+      const listEl = document.getElementById('custlist');
+      const showList = () => {
+        const q = cu.value.trim().toLowerCase();
+        const all = customers.filter((c) => !q || c.name.toLowerCase().includes(q));
+        const hits = all.slice(0, 60);
+        listEl.innerHTML = hits.length
+          ? hits.map((c) => `<div class="combo-item" data-cid="${c.id}">${esc(c.name)}</div>`).join('') + (all.length > hits.length ? `<div class="combo-more">${T(`… өөр ${all.length - hits.length}, нэрээр хайна уу`, `… 还有 ${all.length - hits.length} 个，请输入名称搜索`)}</div>` : '')
+          : `<div class="combo-more">${T('Олдсонгүй — «Шинэ харилцагч нэмэх» дарна уу', '没有找到，请点「新增客户」')}</div>`;
+        listEl.classList.remove('hidden');
+        listEl.querySelectorAll('[data-cid]').forEach((it) => {
+          const pick = (e) => {
+            e.preventDefault();
+            cu.value = customers.find((c) => c.id === +it.dataset.cid).name;
+            listEl.classList.add('hidden'); chk(); cu.blur();
+          };
+          it.onmousedown = pick; it.onclick = pick;
+        });
+      };
+      cu.onfocus = showList;
+      cu.oninput = () => { chk(); showList(); };
+      cu.onblur = () => setTimeout(() => listEl.classList.add('hidden'), 250);
+      cu.onchange = chk;
+      document.querySelector('.combo-arrow').onclick = () => cu.focus();
       document.getElementById('newcust').onclick = () => {
         modal(`<h3>＋ ${T('Шинэ харилцагч', '新增客户')}</h3>
           <label class="f">${T('Харилцагчийн нэр', '客户名称')}</label><input type="text" id="ncn" value="${esc(cu.value)}" placeholder="${L('Жишээ: Баян өндөг ХХК', '例：Баян өндөг ХХК')}">

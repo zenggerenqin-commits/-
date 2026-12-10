@@ -232,3 +232,12 @@ body.noph .photos-sheet { display: none; }
 .ck.doc { border: 1.5px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer; font-size: 13.5px; line-height: 1.3; }
 .ck.doc .zh { display: block; margin: 2px 0 0 26px; font-size: 12px; }
 .ck.doc.on { border-color: var(--c); background: var(--c-soft); }
+
+/* 客户下拉选择 */
+.combo { position: relative; }
+.combo input { padding-right: 34px; }
+.combo-arrow { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); cursor: pointer; font-size: 14px; }
+.combo-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; background: #fff; border: 1px solid var(--line); border-radius: 10px; max-height: 280px; overflow-y: auto; box-shadow: 0 6px 20px rgba(0,0,0,.12); }
+.combo-item { padding: 11px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.combo-item:active, .combo-item:hover { background: var(--c-soft); }
+.combo-more { padding: 10px 12px; color: var(--muted); font-size: 13px; }
