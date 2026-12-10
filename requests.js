@@ -79,6 +79,11 @@ module.exports = function mountRequests(app, ctx) {
       const out = { items: outItems, receiver: t(d.receiver, 200), purpose: t(d.purpose, 20), note: t(d.note, 1000) };
       if (!out.receiver) return { e: 'Харилцагчаа сонгоно уу / 请选择客户' };
       if (!OUT_PURPOSES.some((x) => x.code === out.purpose)) return { e: 'Зориулалт сонгоно уу / 请选择出库用途' };
+      // 销售出库必须填单价（金额）；其他用途可以不填
+      if (out.purpose === 'SALE') {
+        const bad = outItems.findIndex((it) => !(it.price > 0));
+        if (bad >= 0) return { e: `${bad + 1}-р мөр: борлуулалтад нэгжийн үнийг заавал бичнэ / 第 ${bad + 1} 行：销售出库必须填写单价` };
+      }
       return { data: out, total };
     }
     const out = { items: outItems, origin: t(d.origin, 10), country: t(d.country, 100), supplier: t(d.supplier, 200), reason: t(d.reason, 2000), need_date: t(d.need_date, 10), note: t(d.note, 1000) };

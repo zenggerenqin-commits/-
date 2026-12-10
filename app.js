@@ -935,7 +935,7 @@ async function viewReqForm(type, editId) {
         ${p && p.free ? `<div><label class="f">${T('Нэгж', '单位')}</label><input type="text" data-k="unit" value="${esc(it.unit)}" placeholder="${L('кг, ширхэг…', 'kg、个…')}"></div>` : ''}
       </div>
       <div class="row">
-        <div><label class="f">${T('Нэгжийн үнэ (₮)', '单价 (₮)')}</label><input type="number" data-k="price" inputmode="decimal" min="0" step="any" value="${esc(it.price)}"></div>
+        <div><label class="f">${T('Нэгжийн үнэ (₮)', '单价 (₮)')}${d.purpose === 'SALE' ? ' <span style="color:var(--bad)">*</span>' : ` <span class="zh">${T('заавал биш', '选填')}</span>`}</label><input type="number" data-k="price" inputmode="decimal" min="0" step="any" value="${esc(it.price)}"></div>
         <div><label class="f">${T('Нийт үнэ', '总价')}</label><input type="text" class="amtv" value="${amt ? money(amt, 'MNT') : ''}" disabled></div>
       </div>
     </div>`;
